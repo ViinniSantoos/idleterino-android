@@ -41,6 +41,9 @@
       if (p.bonusXp && Array.isArray(p.bonusXp.partes)) jogo.eu.bonusXpBruto = p.bonusXp;
       // Shiny Secret Lure da Loja: só o fim dele (o resto da Loja não interessa ao app).
       if (p.loja && p.loja.boosts && 'shiny' in p.loja.boosts) jogo.eu.lureAte = Number(p.loja.boosts.shiny) || 0;
+      // Diamantes e VIP (compra automática do VIP no Trader).
+      if ('diamonds' in p) jogo.eu.diamonds = Number(p.diamonds) || 0;
+      if (p.loja && typeof p.loja === 'object' && ('vip' in p.loja || 'vipAte' in p.loja)) { jogo.eu.vip = !!p.loja.vip; jogo.eu.vipAte = p.loja.vipAte == null ? null : Number(p.loja.vipAte) || 0; }
       // Capture Boost da Loja (aba Procurar shiny: o shiny só conta se a bola fechar).
       if (p.loja && p.loja.boosts && 'captura' in p.loja.boosts) jogo.eu.capturaAte = Number(p.loja.boosts.captura) || 0;
       // As bolas da mochila (quantas de cada): a aba Procurar shiny usa a melhor que a pessoa tem.
@@ -248,7 +251,11 @@
                   if (m.chanceShiny) jogo.chanceShiny = Number(m.chanceShiny) || 0;
                   // Procurar shiny: quem tem forma shiny (dex), as bolas e a conta de captura do jogo.
                   if (m.shinyLooks && typeof m.shinyLooks === 'object') jogo.shinyDex = new Set(Object.keys(m.shinyLooks).map(Number));
-                  if (Array.isArray(m.catalogoBolas)) jogo.bolas = m.catalogoBolas.map((b) => ({ id: b.id, nome: b.nome, rate: Number(b.catchRate) || 1 }));
+                  if (Array.isArray(m.catalogoBolas)) jogo.bolas = m.catalogoBolas.map((b) => ({ id: b.id, nome: b.nome, rate: Number(b.catchRate) || 1, preco: Number(b.priceGold) || 0, compravel: !!b.compravel }));
+                  // Itens que o jogo manda à parte do /assets/items.json (ex.: Golden Potion 70070, 2.500 coins na loja).
+                  if (Array.isArray(m.itensNossos)) jogo.itensNossos = m.itensNossos.map((i) => ({ id: Number(i.id), name: i.name || i.nome || '', category: i.category || '', npcPrice: Number(i.npcPrice) || 0 }));
+                  // Produtos da Loja (diamantes): o do VIP vem daqui (compra automática do Trader).
+                  if (Array.isArray(m.lojaProdutos)) jogo.lojaProdutos = m.lojaProdutos.map((x) => ({ id: x.id, nome: x.nome || x.name || '', grupo: x.grupo || '', preco: Number(x.preco) || 0, dias: Number(x.dias || x.vipDias || x.duracaoDias) || null }));
                   if (m.captura && typeof m.captura === 'object') jogo.captura = m.captura;
                   if (m.mercado && typeof m.mercado === 'object') jogo.mercado = m.mercado;
                   // Pedras: de evolução por tipo, a Shiny Stone por tipo e as de Mega (com os fragmentos e o custo de fabricar).
@@ -312,7 +319,7 @@
                     tag: String(p.guildTag || ''), guild: String(p.guildNome || ''), vip: !!p.vip };
                   if (!nossos.perfis.has(kNick) && pvp.avulsoPedido !== kNick) return;
                 }
-                // Consulta avulsa (o time de outro jogador, no Planejador): fica à parte, fora do meta do top 50.
+                // Consulta avulsa (o time de outro jogador, no Planejador): fica à parte, fora do meta do top 100.
                 if (kNick && pvp.avulsoPedido === kNick) pvp.avulso = { nick: String(p.nick), em: Date.now(), time: slimTime(p.pvpTime) };
                 else if (kNick && nossos.perfis.has(kNick)) pvp.perfis[String(p.nick)] = { em: Date.now(), time: slimTime(p.pvpTime), chaves: Object.keys(p).slice(0, 40) };
               } catch {}
@@ -436,8 +443,8 @@
     // Os mesmos números da ficha do jogo (ginasios.mjs): PvP = poderNoGinasio, PvE = poderNoNivel — e a comparação contra
     // quem importa de verdade, não contra "todas as espécies":
     //  · PvP: o pokémon (com o IV, a qualidade, a potência, o refino, o TM e o shiny DELE) na MELHOR forma que alcança
-    //    (evolução ou Mega), no level do meio do top 50 do PvP, contra o poder no PvP de CADA pokémon que o top 50 usa de
-    //    verdade (no level deles) → "mais forte que X% dos pokémon do top 50".
+    //    (evolução ou Mega), no level do meio do top 100 do PvP, contra o poder no PvP de CADA pokémon que o top 100 usa de
+    //    verdade (no level deles) → "mais forte que X% dos pokémon do top 100".
     //  · PvE: o poder no PvE na melhor forma, no level do SEU pokémon em campo, ÷ o poder do seu pokémon em campo →
     //    "farma N× o seu" (no mesmo level: a diferença é só espécie, IV, qualidade, potência e shiny).
     const formasDoScore = (esp, map, ram) => {
@@ -490,7 +497,7 @@
       const meta = (ctx && Array.isArray(ctx.meta) ? ctx.meta : []).filter((k) => k && k.speciesId != null && k.ivs && Number(k.level) > 0);
       const formas = formasDoScore(esp, map, ram);
       const out = { pvp: null, pve: null };
-      // PvP contra o top 50 de verdade (a régua só é refeita quando a leitura do top 50 muda).
+      // PvP contra o top 100 de verdade (a régua só é refeita quando a leitura do top 100 muda).
       if (meta.length >= 10) {
         const chave = `${meta.length}|${meta[0].speciesId}|${meta[meta.length - 1].speciesId}|${meta[0].level}`;
         if (reguaPvp.chave !== chave) {
@@ -958,7 +965,7 @@
         const fisico = (Number(c.baseAtk) || 0) >= (Number(c.baseSpAtk) || 0);
         const r0 = { pokeId: c.pokeId, nome: c.name, tipos: t, stats: statsBase(c), bst: bst(c), ataque: Math.max(Number(c.baseAtk) || 0, Number(c.baseSpAtk) || 0), fisico, x25, x55, sc: Math.round(sc * 100) / 100, huntsAlvo: alvo.length, mega };
         if (metaW) {
-          // Contra os times do top 50: em quantos ela bate forte (×2+) e quantos batem forte nela.
+          // Contra os times do top 100: em quantos ela bate forte (×2+) e quantos batem forte nela.
           let vant = 0, risco = 0;
           for (const m of metaT) { if (xPvp(t, m.t) >= 2) vant += m.w; if (xPvp(m.t, t) >= 2) risco += m.w; }
           r0.pvpVant = Math.round((vant / metaW) * 100); r0.pvpRisco = Math.round((risco / metaW) * 100);
@@ -992,7 +999,7 @@
     //   × chance de shiny (com Lure e os bônus da live) × chance da bola fechar.
     // · A chance da bola fechar depende do ESTÁGIO da evolução (1º estágio fecha mais) e da bola.
     // · Valor: vendas de shiny da espécie na Tabela de preços (Nv baixo, como sai da captura), 1 consulta a cada
-    //   1,5 s, escondida do jogo e guardada 45 min. PvP: uso da linha no top 50 + vantagem de tipo da forma final.
+    //   1,5 s, escondida do jogo e guardada 45 min. PvP: uso da linha no top 100 + vantagem de tipo da forma final.
     //   PvE: em quantas das suas próximas hunts a forma final tira ×5,5.
     const shinyPrecoCache = new Map(); // `${nome}|${moeda}` -> { em, v }
     let shinyBuscando = false;
@@ -1084,7 +1091,7 @@
           anda(esp, 0);
           return { ids, fim };
         };
-        // Força de verdade no PvP: o duelo do jogo contra os times do top 50 (os "candidatos" da aba PvP, com as
+        // Força de verdade no PvP: o duelo do jogo contra os times do top 100 (os "candidatos" da aba PvP, com as
         // Megas). A linha inteira conta: base, evoluções e a Mega da forma final (ex.: Mawile → Mega Mawile).
         const forca = new Map((Array.isArray(o.forca) ? o.forca : []).map((f) => [Number(f.id), Number(f.win) || 0]));
         const megasDe = (c) => [...map.values()].filter((m2) => m2 && m2.name && (m2.name === `Mega ${c.name}` || m2.name.startsWith(`Mega ${c.name} `)));
@@ -1270,7 +1277,7 @@
     // ---- TIER LIST (PvP e PvE): a parte do JOGO ----
     // PvE: em quantas hunts do jogo (todas, menos a Outland) a espécie tira ×5,5 e ×2,5 com os tipos dela, e o ataque
     // base (o maior entre físico e especial). Devolve também nome, tipos e se é lendária/Mega das ids pedidas (as da
-    // lista da staff), para o app juntar com o duelo contra o top 50 e o Tracker.
+    // lista da staff), para o app juntar com o duelo contra o top 100 e o Tracker.
     async function tierDados(ids, meta) {
       if (!jogo.hunts || !jogo.tabelaTipos) return { pronto: false };
       const { map } = await catalogoNota();
@@ -1993,7 +2000,7 @@
     const espera = (ms) => new Promise((r) => setTimeout(r, ms));
     // 👥 TIME DE OUTRO JOGADOR (o dono, 27/11/2026: "consultar e montar o time dos outros para eu dar a dica"). O mesmo
     // perfil público que o jogo mostra ao clicar no nick (ranking.perfil), um por vez, no máximo 1 a cada 3 s; a resposta
-    // não aparece no jogo e não entra no meta do top 50.
+    // não aparece no jogo e não entra no meta do top 100.
     let avulsoEm = 0;
     async function pvpPerfil(nick0) {
       const nick = String(nick0 || '').trim().slice(0, 32);
