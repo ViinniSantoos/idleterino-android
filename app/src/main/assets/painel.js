@@ -75,6 +75,7 @@
     .sub{font-size:12px;color:#b7b0dd;line-height:1.45}
     .bar{height:7px;border-radius:7px;background:rgba(255,255,255,.1);overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#ff4d6d,#a970ff,#53fc18)}
     .ln{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+    .pg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.pc{border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:6px 7px;font-size:12px;display:grid;gap:2px}.pc.sg{border-color:#a970ff}.pc.es{border-color:#7df0b0}.pc b{font-size:12.5px}.rg{display:inline-block;padding:3px 8px;margin:2px;border-radius:99px;font-size:11.5px;background:rgba(255,255,255,.06)}.rg.on{background:rgba(125,240,176,.18);color:#7df0b0;font-weight:700}
     .ln:last-child{border-bottom:0} .ln b{font-weight:700} .ok{color:#7df0b0} .gold{color:#ffd166}
     .sw{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px}
     .sw input{width:44px;height:24px}
@@ -108,7 +109,7 @@
   bt.addEventListener('pointerup', () => { if (arr && !arr.moveu) abrir(); else LSset('pos', pos); arr = null; });
 
   let aba = LS('aba', 'inicio');
-  const ABAS = [['inicio', 'Início'], ['hunt', 'Melhor hunt'], ['prox', 'Próximas'], ['evo', 'Evoluir'], ['casas', '🏠 Casas'], ['boss', '🧮 Boss'], ['prey', '🧿 Prey'], ['comprar', 'Comprar'], ['pvp', 'PvP'], ['contas', 'Contas'], ['ajustes', 'Ajustes'], ['apoio', '❤ Apoiar']];
+  const ABAS = [['inicio', 'Início'], ['hunt', 'Melhor hunt'], ['prox', 'Próximas'], ['evo', 'Evoluir'], ['casas', '🏠 Casas'], ['boss', '🧮 Boss'], ['prey', '🧿 Prey'], ['torre', '🗼 Torre'], ['comprar', 'Comprar'], ['pvp', 'PvP'], ['contas', 'Contas'], ['ajustes', 'Ajustes'], ['apoio', '❤ Apoiar']];
   let timer = null;
   // Atualização (igual ao PC): o app baixa sozinho; aqui aparece a faixa com "Atualizar agora".
   let att = null;
@@ -151,6 +152,7 @@
     else if (aba === 'evo') { cp.innerHTML = '<div class="card"><div class="sub">Lendo os seus pokémon…</div></div>'; cp.innerHTML = await htmlEvo(); ligarEvo(); }
     else if (aba === 'casas') { if (!cp.querySelector('#casasOk')) cp.innerHTML = '<div class="card"><div class="sub">Calculando as casas…</div></div>'; const h = await htmlCasas(); if (aba === 'casas') { cp.innerHTML = h; ligarCasas(); } }
     else if (aba === 'boss') { if (!cp.querySelector('#bsOk')) cp.innerHTML = '<div class="card"><div class="sub">Lendo os bosses e os preços do Market…</div></div>'; const h = await htmlBoss(); if (aba === 'boss') { cp.innerHTML = h; ligarBoss(); } }
+    else if (aba === 'torre') { cp.innerHTML = '<div class="card"><div class="sub">Lendo a Torre…</div></div>'; const h = await htmlTorre(); if (aba === 'torre') cp.innerHTML = h; }
     else if (aba === 'prey') { cp.innerHTML = '<div class="card"><div class="sub">Lendo o Prey e o Bestiário…</div></div>'; const h = await htmlPrey(); if (aba === 'prey') cp.innerHTML = h; }
     else if (aba === 'comprar') { cp.innerHTML = htmlComprar(); ligarComprar(); }
     else if (aba === 'pvp') { if (!pvpRodando) cp.innerHTML = '<div class="card"><div class="sub">Lendo o PvP…</div></div>'; const h = await htmlPvp(); if (aba === 'pvp') { cp.innerHTML = h; ligarPvp(); } }
@@ -210,14 +212,22 @@
     if (!p || !p.pronto) h += '<div class="sub">Ainda lendo o jogo.</div>';
     else if (!p.temPrey) h += '<div class="sub">Ainda sem Prey hoje: abra a Mochila › Prey no jogo e dê a roletada grátis. Depois volte aqui.</div>';
     else {
-      if (p.melhor) h += `<div class="sub">Sua melhor hunt: <b>${esc(p.melhor.nome)}</b> (${curto(p.melhor.xpH)} XP/h).</div>`;
+      if (p.melhor) h += `<div class="sub">Sua melhor hunt: <b>${esc(p.melhor.nome)}</b> (${curto(p.melhor.xpH)} XP/h). As % comparam com ela, já com o bônus.</div>`;
+      const RG = p.regioes;
+      if (RG && RG.recomendadas && RG.recomendadas.length) {
+        const nr = (r) => r.charAt(0).toUpperCase() + r.slice(1);
+        h += `<div class="t" style="margin-top:6px">🧭 Regiões para marcar</div><div class="sub">${RG.recomendadas.map(nr).join(' + ')} · <b class="ok">${RG.chance}%</b> de vir pelo menos 1 bom (${RG.bons} de ${RG.total})</div>`;
+        h += `<div>${RG.porRegiao.filter((r) => r.total).map((r) => `<span class="rg${RG.recomendadas.includes(r.regiao) ? ' on' : ''}">${RG.recomendadas.includes(r.regiao) ? '✓ ' : ''}${nr(r.regiao)}${r.bons ? ` ${r.bons}` : ''}</span>`).join('')}</div>`;
+        h += (RG.marcadas || []).slice(0, p.liberadas).map((m, i) => { const ig = m && m.regioes.length === RG.recomendadas.length && m.regioes.every((x) => RG.recomendadas.includes(x)); return `<div class="sub ${ig ? 'ok' : 'meh'}">Cartela ${i + 1}: ${!m ? `todas marcadas · ${RG.todas}%` : ig ? '✓ já está com as recomendadas' : `marcadas ${m.regioes.map(nr).join(' + ')} · ${m.chance}%`}</div>`; }).join('');
+        h += '<div class="sub">Marque no jogo em Mochila › Prey › Regiões antes de roletar.</div>';
+      }
       for (const c of p.cartelas) {
         if (c.vazia) { h += `<div class="ln"><span>Cartela ${c.cartela + 1}</span><b>sem roletada</b></div>`; continue; }
         const val = c.bonus === 'spawn' ? `+${c.valor} por onda` : `${c.bonus === 'defesa' ? '−' : '+'}${c.valor}%`;
         h += `<div class="t" style="margin-top:8px">Cartela ${c.cartela + 1} · ${PREY_NOME[c.bonus] || esc(c.bonus)} ${'★'.repeat(c.est)} · ${val}</div>`;
         if (c.escolhido) h += `<div class="sub">Escolhido: <b>${esc(c.escolhidoNome)}</b>${c.recomendado && c.recomendado.pokeId !== c.escolhido ? ` · a sugestão era ${esc(c.recomendado.nome)}` : ' ✓'}</div>`;
         else if (c.recomendado) h += `<div class="sub ok">👉 Escolha <b>${esc(c.recomendado.nome)}</b>: ${esc(c.recomendado.porque)}${c.recomendado.ganho != null ? ` · até ~+${c.recomendado.ganho}% de abates` : ''}</div>`;
-        h += c.opcoes.map((o) => `<div class="ln"><span>${c.recomendado && o.pokeId === c.recomendado.pokeId ? '👉 ' : ''}<b>${esc(o.nome)}</b><br><span class="sub">${o.hunt ? `${esc(o.hunt.nome)} Nv ${nf(o.hunt.nivel)}` : 'fora das suas hunts'}${c.bonus === 'captura' ? (o.capturado ? ' · já capturou' : ' · nunca capturou') : ''}</span></span><b>${o.hunt ? o.pct + '%' : '—'}</b></div>`).join('');
+        h += '<div class="pg">' + c.opcoes.map((o) => { const sg = c.recomendado && o.pokeId === c.recomendado.pokeId, es = c.escolhido === o.pokeId; const vs = o.vsMelhor == null ? '<span class="sub">fora das suas hunts</span>' : `<b class="${o.vsMelhor >= 0 ? 'ok' : 'bad'}">${o.vsMelhor >= 0 ? '+' : '−'}${Math.abs(o.vsMelhor)}%</b>`; return `<div class="pc${es ? ' es' : sg ? ' sg' : ''}"><b>${es ? '✓ ' : sg ? '👉 ' : ''}${esc(o.nome)}</b>${vs}<span class="sub">${o.hunt ? `${esc(o.hunt.nome)}` : (c.bonus === 'captura' ? (o.capturado ? 'já capturou' : 'nunca capturou') : '—')}</span></div>`; }).join('') + '</div>';
         h += (c.dicas || []).map((d) => `<div class="sub">${esc(d)}</div>`).join('');
       }
     }
@@ -230,6 +240,30 @@
       h += '<div class="sub">Cada espécie dá +0,05% (25 mil abates), +0,15% (150 mil) ou +0,5% (500 mil) contra a tipagem dela; as espécies somam.</div>';
     }
     return h + '</div>';
+  }
+
+
+  // ---------- 🗼 Torre Eterna (igual ao PvE do PC 0.3.76): regras do próprio jogo, alvo, time e andares ----------
+  let torreFaixaM = null;
+  async function htmlTorre() {
+    const R = await M().pve('torre', {}).catch((e) => ({ erro: String(e && e.message || e) }));
+    if (!R || !R.ok) return `<div class="card"><div class="t">🗼 Torre Eterna</div><div class="sub">${esc((R && (R.erro || R.motivo)) || 'Ainda lendo o jogo.')}</div></div>`;
+    const g = R.regras || {};
+    let h = `<div class="card"><div class="t">🗼 ${esc(R.nome)} — hoje</div><div class="sub">Vale até ${new Date(R.viradaEm).toLocaleString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}. Próximos: ${R.dias.slice(1).map((d) => esc(d.nome)).join(' · ')}</div>`;
+    h += `<div class="ln"><span>🎯 Alvo sugerido</span><b>${R.alvo ? `andar ${R.alvo} · ${R.custoAlvo} Boss Token${R.custoAlvo > 1 ? 's' : ''} (tem ${nf(R.tokens)})` : 'ainda não chega no 10'}</b></div>`;
+    h += `<div class="sub">Seu time (média dos 5 mais altos): Nv ${nf(R.nivelTime)} · chega até o andar ${R.ultimo || '—'}.</div></div>`;
+    h += '<div class="card"><div class="t">📜 Regras agora (do jogo)</div>';
+    if (g.xp) h += `<div class="sub">⭐ XP ×${g.xp} (chefe ×${g.xpChefe}) · 👑 chefe com ${g.hpChefe}× a vida</div>`;
+    if (g.cura) h += `<div class="sub">👑 Depois do chefe (${g.escolhaChefeS} s): curar +${g.cura}% · reviver com ${g.revive}% · AoE ${g.aoe}×${g.aoe}</div>`;
+    if (g.dano) h += `<div class="sub">🧱 Depois do andar comum (${g.escolhaComumS} s): +${g.dano}% de dano ou −${g.defesa}% de dano recebido</div>`;
+    if (g.captura) h += `<div class="sub">✨ +${g.captura}% de captura e shiny · 🔁 cooldown rotativo ao trocar de pokémon</div>`;
+    h += '</div><div class="card"><div class="t">👥 Melhor time com os seus</div>';
+    h += R.times.map((t) => `<div class="ln"><span>${t.de === t.ate ? `Andar ${t.de}` : `${t.de}–${t.ate}`}<br><span class="sub">${t.time.map((m) => `${esc(m.nome)} ${nf(m.level)}`).join(' · ')}</span></span><b>${String(t.media).replace('.', ',')}×</b></div>`).join('');
+    if (torreFaixaM == null) torreFaixaM = Math.min(9, Math.floor((R.ultimo || 0) / 10));
+    const lista = R.andares.slice(torreFaixaM * 10, torreFaixaM * 10 + 10);
+    h += `</div><div class="card"><div class="t">🧱 Andares ${torreFaixaM * 10 + 1}–${torreFaixaM * 10 + 10}</div>`;
+    h += lista.map((a) => `<div class="ln"><span>${a.tipo === 'comum' ? '🧱' : '👑'} ${a.andar} · Nv ${nf(a.nivel)}<br><span class="sub">${a.esp.slice(0, 4).map((e) => esc(e.nome)).join(', ')}${a.fortes.length ? ` · forte: ${a.fortes.map((f) => esc(tipo(f.t))).join(', ')}` : ''}</span></span><b class="${a.alcanca ? 'ok' : ''}">${a.alcanca ? '✓' : ''}</b></div>`).join('');
+    return h + '<div class="sub">No PC (PvE › Torre Eterna) dá para ver todos os andares, os outros dias e os drops dos chefes.</div></div>';
   }
 
   async function htmlProx() {

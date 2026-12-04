@@ -246,7 +246,7 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         val fim = {
             lendo = false; organizar()
             if (twitch && logado && autoBau) canais().filter { est(it).bau }.forEach { enfileirarBau(it) } else avisarBau()
-            if (logado && pegarSozinho) pegarBoosts(alvo, auto = true)
+            if (logado) autoTick()
             desenhar()
         }
         if (twitch) lerTwitch(fim) else lerKick(fim)
@@ -535,6 +535,61 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         w.loadUrl(loja(slug))
     }
 
+
+    // ---------------- ⚡ bônus automático por prioridade (igual ao PC 0.3.76, ideia do Gabriel) ----------------
+    // Cada bônus (XP, Capture, Lure) tem "Comprar", o pacote e a posição na fila. A cada leitura, o mais prioritário que está
+    // desligado ou acaba em menos de 5 min é renovado UMA vez, no canal com mais pontos. Um bônus de baixo só usa um canal
+    // se os de cima ainda tiverem quem pague depois. O fim de cada bônus vem do próprio jogo (a conta do PokeIdle aberta).
+    var autoOn: Boolean
+        get() = prefs.getBoolean("autoOn", prefs.getBoolean("pegarSozinho", false))
+        set(v) { prefs.edit().putBoolean("autoOn", v).apply() }
+    fun ordemAuto(): List<String> {
+        val l = (prefs.getString("autoOrdem", null) ?: "xp,capture,lure").split(",").filter { it in listOf("xp", "capture", "lure") }.distinct()
+        return if (l.size == 3) l else listOf("xp", "capture", "lure")
+    }
+    fun subirAuto(t: String) { val l = ordemAuto().toMutableList(); val i = l.indexOf(t); if (i > 0) { l.removeAt(i); l.add(i - 1, t); prefs.edit().putString("autoOrdem", l.joinToString(",")).apply() } }
+    fun ligadoAuto(t: String) = prefs.getBoolean("autoLig_$t", t == "xp")
+    fun ligarAuto(t: String, v: Boolean) { prefs.edit().putBoolean("autoLig_$t", v).apply() }
+    fun horasAuto(t: String) = prefs.getInt("autoH_$t", 1).let { if (it in listOf(1, 3, 5, 10)) it else 1 }
+    fun mudarHorasAuto(t: String, h: Int) { prefs.edit().putInt("autoH_$t", h).apply() }
+    /** Copia a configuração de outra conta (botão "Usar em todas as contas"). */
+    fun copiarAuto(de: Plataforma) {
+        val e = prefs.edit().putBoolean("autoOn", de.autoOn).putString("autoOrdem", de.ordemAuto().joinToString(","))
+        for (t in listOf("xp", "capture", "lure")) e.putBoolean("autoLig_$t", de.ligadoAuto(t)).putInt("autoH_$t", de.horasAuto(t))
+        e.apply()
+    }
+    var finsBonus: Map<String, Long> = emptyMap() // tipo -> fim (ms), lido do jogo
+    private val autoTentou = HashMap<String, Long>()
+    private fun autoTick() {
+        if (!autoOn || !logado || boostOcupado != null || filaBoost.isNotEmpty()) return
+        a.fimBonus(ns) { fins ->
+            finsBonus = fins
+            if (!autoOn || boostOcupado != null || filaBoost.isNotEmpty()) return@fimBonus
+            val agora = System.currentTimeMillis()
+            val ativos = ordemAuto().filter { ligadoAuto(it) }
+            val saldo = canais().associateWith { est(it).pontos ?: 0L }
+            fun pag(k: String, sem: String?, custoSem: Long) = canais().filter { s ->
+                val c = custo(s, "$k:${horasAuto(k)}"); c != null && (saldo[s] ?: 0L) - (if (s == sem) custoSem else 0L) >= c
+            }
+            for ((i, k) in ativos.withIndex()) {
+                val fim = fins[k] ?: 0L
+                if (fim - agora > 5 * 60_000L) continue
+                if (agora - (autoTentou[k] ?: 0L) < 10 * 60_000L) continue
+                val p = "$k:${horasAuto(k)}"
+                val acima = ativos.take(i)
+                val slug = pag(k, null, 0L).sortedByDescending { saldo[it] ?: 0L }.firstOrNull { s ->
+                    val c = custo(s, p) ?: return@firstOrNull false
+                    acima.all { kk -> pag(kk, null, 0L).isEmpty() || pag(kk, s, c).isNotEmpty() }
+                } ?: continue
+                autoTentou[k] = agora
+                filaBoost.addLast(slug)
+                rodarBoost(p)
+                return@fimBonus
+            }
+            desenhar()
+        }
+    }
+
     /** Uma frase para as abas de conta: está farmando? */
     fun resumo(): String = when {
         !logado -> "sem login"
@@ -773,9 +828,38 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         }
         lista.addView(cab)
 
-        // 🛒 Boosts: escolhe o pacote e pega em todas as lives com pontos (de todas as contas), ou deixa pegar sozinho.
+        // ⚡ Bônus automático: chave principal e um cartão por bônus, na ordem da fila.
         if (logado) lista.addView(cartao().apply {
-            addView(texto("🛒 BOOSTS", 11f, true, "#A9A2D4"))
+            addView(texto("⚡ BÔNUS AUTOMÁTICO", 11f, true, "#A9A2D4"))
+            val ligados = ordemAuto().filter { ligadoAuto(it) }
+            addView(texto(if (!autoOn) "Desligado. Ligue e o app renova seus bônus sozinho, 5 min antes de acabar." else if (ligados.isEmpty()) "Ligado, mas nenhum bônus marcado para comprar." else "Ligado · renova " + ligados.joinToString(" → ") { NOME_TIPO[it] ?: it } + " 5 min antes de acabar, nessa ordem.", 12f, false, "#B7B0DD"))
+            addView(chave("Trocar pontos sozinho", autoOn) { on -> autoOn = on; if (on) autoTick(); desenhar() })
+            val agora = System.currentTimeMillis()
+            ordemAuto().forEachIndexed { i, t ->
+                val fim = finsBonus[t] ?: 0L
+                val linha = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(4)) }
+                val est = if (fim > agora) { val m = (fim - agora) / 60_000L; "Ativo · ${m / 60}h${(m % 60).toString().padStart(2, '0')}" } else if (ligadoAuto(t)) "Inativo · compra na próxima leitura" else "Desligado"
+                linha.addView(texto("${i + 1}º  ${NOME_TIPO[t]}  ·  $est", 14f, true, if (fim > agora) "#7DF0B0" else "#E8E4FF"))
+                val bts = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+                val p = "$t:${horasAuto(t)}"
+                val preco = canais().mapNotNull { custo(it, p) }.minOrNull()
+                fun mini(tx: String, f: () -> Unit) = Button(a).apply { text = tx; isAllCaps = false; textSize = 12f; setTextColor(Color.WHITE); minHeight = 0; minimumHeight = 0; setPadding(dp(10), dp(4), dp(10), dp(4)); background = GradientDrawable().apply { setColor(Color.parseColor("#2A2445")); cornerRadius = dp(8).toFloat() }; setOnClickListener { f() }; layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6) } }
+                if (i > 0) bts.addView(mini("▲ subir") { subirAuto(t); desenhar() })
+                bts.addView(mini("Pacote ${horasAuto(t)} h${if (preco != null) " · ${nf(preco)} pts" else ""}") {
+                    val hs = listOf(1, 3, 5, 10)
+                    AlertDialog.Builder(a).setTitle("Pacote de ${NOME_TIPO[t]}").setSingleChoiceItems(hs.map { "$it h" }.toTypedArray(), hs.indexOf(horasAuto(t))) { d, k -> mudarHorasAuto(t, hs[k]); d.dismiss(); desenhar() }.setNegativeButton("Cancelar", null).show()
+                })
+                linha.addView(bts)
+                linha.addView(chave("Comprar ${NOME_TIPO[t]}", ligadoAuto(t)) { on -> ligarAuto(t, on); if (on) autoTick(); desenhar() })
+                addView(linha)
+            }
+            if (a.qtdContas(ns) > 1) addView(botao("Usar em todas as contas", false) { a.boostEmTodas(ns) { if (it !== this@Plataforma) it.copiarAuto(this@Plataforma) }; android.widget.Toast.makeText(a, "⚡ Copiado para as outras contas.", android.widget.Toast.LENGTH_SHORT).show(); desenhar() })
+            addView(texto("Os pontos vão primeiro para o 1º: um bônus de baixo só é comprado se sobrar ponto para renovar os de cima. O tempo de cada bônus vem do jogo.", 12f, false, "#8F88B8"))
+        })
+
+        // 🛒 Resgate manual: escolhe o pacote e pega em todas as lives com pontos (de todas as contas).
+        if (logado) lista.addView(cartao().apply {
+            addView(texto("🛒 RESGATE MANUAL", 11f, true, "#A9A2D4"))
             addView(botao("Boost: ${nomePacote(alvo)}  ▾", false) {
                 AlertDialog.Builder(a).setTitle("Qual boost pegar?")
                     .setSingleChoiceItems(pacotes.map { nomePacote(it) }.toTypedArray(), pacotes.indexOf(alvo)) { d, i -> a.boostEmTodas(ns) { it.alvo = pacotes[i] }; d.dismiss(); desenhar() }
@@ -788,7 +872,6 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
                 android.widget.Toast.makeText(a, if (fila > 0) "🛒 Pegando ${nomePacote(alvo)} em $fila canais, um por vez." else "Nenhum canal com pontos para esse boost agora.", android.widget.Toast.LENGTH_SHORT).show()
                 desenhar()
             }.apply { isEnabled = n > 0; alpha = if (n > 0) 1f else .5f })
-            addView(chave("Pegar sozinho (quando um canal alcança o preço)", pegarSozinho) { on -> a.boostEmTodas(ns) { it.pegarSozinho = on; if (on) it.pegarBoosts(it.alvo, auto = true) } })
             val st = listOfNotNull(boostOcupado?.let { "pegando em ${est(it).nome.ifBlank { it }}…" + if (filaBoost.isNotEmpty()) " · fila ${filaBoost.size}" else "" }, ultimoBoost?.let { "último: $it" })
             if (st.isNotEmpty()) addView(texto(st.joinToString("\n"), 12f, false, "#B7B0DD"))
         })

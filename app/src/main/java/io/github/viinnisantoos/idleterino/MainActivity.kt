@@ -200,6 +200,21 @@ class MainActivity : Activity() {
     /** Faz o mesmo em todas as contas da plataforma (boost escolhido, pegar em todas, pegar sozinho). */
     fun boostEmTodas(ns: String, f: (Plataforma) -> Unit) = plataformas.filter { it.ns == ns }.forEach(f)
     fun prontosEmTodas(ns: String, alvo: String) = plataformas.filter { it.ns == ns }.sumOf { it.prontos(alvo) }
+    /** Fim de cada bônus (xp, capture, lure) da plataforma, lido do jogo na conta principal aberta. */
+    fun fimBonus(ns: String, cb: (Map<String, Long>) -> Unit) {
+        val w = contas.firstOrNull()?.web ?: run { cb(emptyMap()); return }
+        val js = "(function(){try{var m=window.__idleterinoMercado;var c=m&&m.canais?m.canais():null;var b=(c&&c['" + ns + "']&&c['" + ns + "'].bonus)||{};return JSON.stringify({xp:+b.xp||0,capture:+b.captura||0,lure:+b.shiny||0})}catch(e){return '{}'}})()"
+        w.evaluateJavascript(js) { r ->
+            val m = HashMap<String, Long>()
+            try {
+                val txt = org.json.JSONTokener(r ?: "\"{}\"").nextValue() as? String ?: "{}"
+                val o = org.json.JSONObject(txt)
+                for (k in listOf("xp", "capture", "lure")) m[k] = o.optLong(k, 0L)
+            } catch (_: Exception) {}
+            cb(m)
+        }
+    }
+
     /** Abas "Conta 1 · Conta 2 · + Conta" no topo da Twitch/Kick, com o status de cada uma. */
     fun barraContas(ns: String): View {
         val rolar = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
