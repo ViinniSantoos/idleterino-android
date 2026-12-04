@@ -51,19 +51,22 @@ import kotlin.concurrent.thread
  *  · login da pessoa num navegador interno com PERFIL PRÓPRIO (o da Twitch não enxerga o do jogo nem o da Kick);
  *  · uma página "vazia" (robots.txt) do próprio site lê canais e pontos, como o site faz;
  *  · até 2 lives oficiais tocando escondidas, SEM SOM e na menor qualidade (160p) — é isso que conta como "assistindo";
- *  · só UMA conta por plataforma (regra da Kick) e NENHUMA compra automática: a loja abre e quem resgata é a pessoa;
+ *  · até 4 contas por plataforma (03/12/2026, pedido do dono): cada uma com o perfil e os ajustes dela, todas farmando;
+ *  · "Pegar boosts": resgata o pacote escolhido em todos os canais com pontos (botão ou sozinho), clicando na loja oficial;
  *  · o baú de bônus da Twitch o app pega sozinho (igual ao PC; não gasta pontos), dá para desligar;
  *  · por padrão só no Wi-Fi, para não gastar o plano de dados.
  */
-class Plataforma(private val a: MainActivity, val ns: String, private val fundo: FrameLayout) {
+class Plataforma(private val a: MainActivity, val ns: String, private val fundo: FrameLayout, val conta: Int = 1) {
+    /** "twitch", "twitch2"…: o perfil e os ajustes de cada conta. A conta 1 é a de sempre. */
+    val chave = if (conta > 1) "$ns$conta" else ns
     val twitch = ns == "twitch"
     val nome = if (twitch) "Twitch" else "Kick"
     private val base = if (twitch) "https://www.twitch.tv" else "https://kick.com"
     private val dominio = if (twitch) "twitch.tv" else "kick.com"
     private val leve = "$base/robots.txt"
     private val cor = Color.parseColor(if (twitch) "#A970FF" else "#53FC18")
-    private val perfil: String? = if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) "plat-$ns" else null
-    private val prefs = a.getSharedPreferences("plat-$ns", Context.MODE_PRIVATE)
+    private val perfil: String? = if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) "plat-$chave" else null
+    private val prefs = a.getSharedPreferences("plat-$chave", Context.MODE_PRIVATE)
     private val laco = Handler(Looper.getMainLooper())
     private val MAX = 2
 
@@ -82,7 +85,10 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         var bau = false; var erro: String? = null; var desde = 0L; var vistoEm = 0L; var ultimoGanho = 0L
         // A conta é sub do canal: rende mais pontos (Twitch: até 2×; Kick: o dobro) — entra na frente, igual ao PC.
         var sub = false
+        // Recompensas do PokeIdle na loja do canal (só a Twitch manda): tipo, horas, preço e o título exato.
+        var recompensas: List<Recompensa> = emptyList()
     }
+    class Recompensa(val tipo: String, val horas: Int, val custo: Long, val titulo: String)
     private val estado = HashMap<String, Estado>()
     private fun est(s: String) = estado.getOrPut(s) { Estado() }
     private val vigias = LinkedHashMap<String, WebView>()
@@ -154,8 +160,8 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
     } catch (_: Exception) { null }
     private fun cookieDeLogin() = cookie(if (twitch) "auth-token" else "session_token")
 
-    private val confiaveis = if (twitch) listOf("twitch.tv", "apple.com", "facebook.com", "amazon.com", "google.com", "accounts.youtube.com", "gstatic.com")
-        else listOf("kick.com", "google.com", "accounts.youtube.com", "apple.com", "discord.com", "gstatic.com")
+    private val confiaveis = if (twitch) listOf("twitch.tv", "apple.com", "facebook.com", "amazon.com", "google.com", "accounts.youtube.com", "gstatic.com", "x.com", "twitter.com")
+        else listOf("kick.com", "google.com", "accounts.youtube.com", "apple.com", "discord.com", "gstatic.com", "x.com", "twitter.com")
     private fun confiavel(h: String) = confiaveis.any { h == it || h.endsWith(".$it") } || Regex("^accounts\\.google\\.(com?\\.)?[a-z]{2}$").matches(h)
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -239,12 +245,13 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         val fim = {
             lendo = false; organizar()
             if (twitch && logado && autoBau) canais().filter { est(it).bau }.forEach { enfileirarBau(it) } else avisarBau()
+            if (logado && pegarSozinho) pegarBoosts(alvo, auto = true)
             desenhar()
         }
         if (twitch) lerTwitch(fim) else lerKick(fim)
     }
 
-    private val CAMPOS = "login displayName stream{ viewersCount } self{ subscriptionBenefit{ tier } } channel{ self{ communityPoints{ balance availableClaim{ id } } } }"
+    private val CAMPOS = "login displayName stream{ viewersCount } self{ subscriptionBenefit{ tier } } channel{ self{ communityPoints{ balance availableClaim{ id } } } communityPointsSettings{ customRewards{ title cost isEnabled isPaused isInStock } } }"
     private fun lerTwitch(fim: () -> Unit) {
         val token = cookie("auth-token"); val dev = cookie("unique_id")
         val partes = canais().filter { slugOk.matches(it) }.chunked(10)
@@ -278,6 +285,15 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         s.sub = u.optJSONObject("self")?.optJSONObject("subscriptionBenefit") != null
         val cp =u.optJSONObject("channel")?.optJSONObject("self")?.optJSONObject("communityPoints")
         s.bau = cp?.optJSONObject("availableClaim") != null
+        val rs = u.optJSONObject("channel")?.optJSONObject("communityPointsSettings")?.optJSONArray("customRewards")
+        if (rs != null) s.recompensas = (0 until rs.length()).mapNotNull { i ->
+            val r = rs.optJSONObject(i) ?: return@mapNotNull null
+            val tit = r.optString("title")
+            if (!r.optBoolean("isEnabled") || r.optBoolean("isPaused") || (r.has("isInStock") && !r.isNull("isInStock") && !r.optBoolean("isInStock"))) return@mapNotNull null
+            if (!Regex("15\\s*%|pokeidle|b[oô]nus", RegexOption.IGNORE_CASE).containsMatchIn(tit)) return@mapNotNull null
+            val tipo = tipoDe(tit) ?: return@mapNotNull null
+            Recompensa(tipo, horasDe(tit), r.optLong("cost"), tit)
+        }
         if (cp != null && cp.has("balance") && !cp.isNull("balance")) novoSaldo(slug, s, cp.optLong("balance"))
     }
 
@@ -401,6 +417,133 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         laco.postDelayed({ terminar(false) }, 90_000L)
         w.loadUrl("$base/popout/$slug/chat?popout=")
     }
+
+    // ---------------- pegar boosts (03/12/2026, pedido do dono; igual ao PC 0.3.73) ----------------
+    // Abre a loja oficial do canal (o chat) escondida, abre os pontos, toca na recompensa do pacote escolhido e confirma.
+    // Um canal por vez. Só conta como pego quando o saldo do canal cai pelo menos o preço.
+    private val PRECO_KICK = mapOf("xp" to 200L, "capture" to 500L, "lure" to 1000L)
+    private val NOME_TIPO = mapOf("xp" to "XP", "capture" to "Capture Boost", "lure" to "Secret Lure")
+    val pacotes = listOf("xp", "capture", "lure").flatMap { t -> listOf(1, 3, 5, 10).map { h -> "$t:$h" } }
+    fun nomePacote(p: String): String { val (t, h) = p.split(":"); return "${NOME_TIPO[t]} · $h h" }
+    private fun tipoDe(tit: String) = when {
+        Regex("\\bXP\\b", RegexOption.IGNORE_CASE).containsMatchIn(tit) -> "xp"
+        Regex("capture", RegexOption.IGNORE_CASE).containsMatchIn(tit) -> "capture"
+        Regex("lure", RegexOption.IGNORE_CASE).containsMatchIn(tit) -> "lure"
+        else -> null
+    }
+    private fun horasDe(tit: String) = Regex("\\((\\d+)\\s*h\\)", RegexOption.IGNORE_CASE).find(tit)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+    var alvo: String
+        get() = prefs.getString("alvoBoost", "xp:1") ?: "xp:1"
+        set(v) { prefs.edit().putString("alvoBoost", v).apply() }
+    var pegarSozinho: Boolean
+        get() = prefs.getBoolean("pegarSozinho", false)
+        set(v) { prefs.edit().putBoolean("pegarSozinho", v).apply() }
+
+    /** Preço do pacote neste canal (null = o canal não vende esse pacote). */
+    private fun custo(slug: String, p: String): Long? {
+        val (t, h) = p.split(":"); val horas = h.toInt()
+        return if (twitch) est(slug).recompensas.firstOrNull { it.tipo == t && it.horas == horas }?.custo else PRECO_KICK[t]?.times(horas)
+    }
+    fun prontos(p: String = alvo) = if (!logado) 0 else canais().count { s -> val c = custo(s, p); c != null && (est(s).pontos ?: 0) >= c }
+
+    private val filaBoost = ArrayDeque<String>()
+    private var boostOcupado: String? = null
+    private val tentativaBoost = HashMap<String, Long>()
+    private var ultimoBoost: String? = null
+
+    /** Põe na fila todos os canais com pontos para o pacote. Devolve quantos entraram. */
+    fun pegarBoosts(p: String, auto: Boolean = false): Int {
+        if (!logado || p !in pacotes) return 0
+        val agora = System.currentTimeMillis()
+        var n = 0
+        for (s in canais()) {
+            val c = custo(s, p) ?: continue
+            if ((est(s).pontos ?: 0) < c || boostOcupado == s || s in filaBoost) continue
+            if (auto && agora - (tentativaBoost[s] ?: 0L) < 10 * 60_000L) continue
+            filaBoost.addLast(s); n++
+        }
+        if (n > 0) rodarBoost(p)
+        return n
+    }
+
+    private fun clicarJs(p: String, titulo: String?): String {
+        val (t, h) = p.split(":")
+        val re = when (t) { "xp" -> "\\\\bXP\\\\b"; "capture" -> "capture"; else -> "lure" }
+        return "(function(){var T=${JSONObject.quote((titulo ?: "").trim().lowercase())},K=new RegExp('$re','i'),H=$h;" +
+            "var vis=function(e){return !!(e&&e.getClientRects().length)};var cl=function(e){return e.closest('button,[role=\"button\"]')||e};" +
+            "var hr=function(x){var m=/\\((\\d+)\\s*h\\)/i.exec(x);return m?+m[1]:1};var f=0,n=0,tot=0;" +
+            "var t=setInterval(function(){n++;tot++;" +
+            "if(f===0){var box=document.querySelector('[data-test-selector=\"community-points-summary\"]');" +
+            "var bs=[].slice.call(box?box.querySelectorAll('button'):document.querySelectorAll('button')).filter(function(b){return vis(b)&&!b.querySelector('.claimable-bonus__icon')});" +
+            "var b=bs.find(function(x){return /pontos|points|recompensa|reward|saldo|balance/i.test((x.getAttribute('aria-label')||'')+' '+(x.title||'')+' '+(x.getAttribute('data-testid')||''))})||(box?bs[0]:null);" +
+            "if(b){b.click();f=1;n=0}}" +
+            "else if(f===1){var fs=[].slice.call(document.querySelectorAll('p,span,div,button')).filter(function(e){return vis(e)&&e.textContent.length<80&&![].some.call(e.children,function(c){return c.textContent===e.textContent})});" +
+            "var a=T?(fs.find(function(e){return e.textContent.trim().toLowerCase()===T})||fs.find(function(e){return e.textContent.trim().toLowerCase().indexOf(T)>=0})):" +
+            "fs.find(function(e){return K.test(e.textContent)&&/15\\s*%|pokeidle|b[oô]nus/i.test(e.textContent)&&hr(e.textContent)===H});" +
+            "if(a){cl(a).click();f=2;n=0}else if(n>=12){f=0;n=0}}" +
+            "else if(f===2){var ok=[].slice.call(document.querySelectorAll('button')).find(function(b){return vis(b)&&!b.disabled&&/resgatar|redeem|confirmar|confirm/i.test(b.textContent||'')&&!/cancel/i.test(b.textContent||'')});" +
+            "if(ok){ok.click();clearInterval(t);IdleterinoBoost.postMessage('ok');return}}" +
+            "if(tot>90){clearInterval(t);IdleterinoBoost.postMessage('nao')}},500)})();"
+    }
+
+    private fun rodarBoost(p: String) {
+        if (boostOcupado != null || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        val slug = filaBoost.removeFirstOrNull() ?: run { desenhar(); return }
+        val c = custo(slug, p)
+        val antes = est(slug).pontos ?: 0
+        if (c == null || antes < c) { rodarBoost(p); return }
+        boostOcupado = slug
+        tentativaBoost[slug] = System.currentTimeMillis()
+        desenhar()
+        val titulo = if (twitch) est(slug).recompensas.firstOrNull { "${it.tipo}:${it.horas}" == p }?.titulo else null
+        val w = novaWeb()
+        val chrome = Regex("Chrome/[\\d.]+").find(w.settings.userAgentString)?.value ?: "Chrome/130.0.0.0"
+        w.settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
+        w.settings.useWideViewPort = true
+        var rodou = false
+        var acabou = false
+        val nomeCanal = est(slug).nome.ifBlank { slug }
+        fun terminar(clicou: Boolean) {
+            if (acabou) return
+            acabou = true
+            laco.postDelayed({
+                destruir(w)
+                boostOcupado = null
+                ler()
+                // Confere pelo saldo depois da leitura nova.
+                laco.postDelayed({
+                    val depois = est(slug).pontos ?: antes
+                    val pego = clicou && antes - depois >= c * 9 / 10
+                    ultimoBoost = (if (pego) "✓ " else "⚠ ") + nomeCanal
+                    android.widget.Toast.makeText(a, if (pego) "🛒 $nomeCanal: ${nomePacote(p)} resgatado (−${nf(c)} pts)" else "⚠ $nomeCanal: não deu para resgatar ${nomePacote(p)}. Toque no canal para pegar à mão.", android.widget.Toast.LENGTH_SHORT).show()
+                    desenhar()
+                }, 15_000)
+                rodarBoost(p)
+            }, if (clicou) 4000 else 0)
+        }
+        WebViewCompat.addWebMessageListener(w, "IdleterinoBoost", setOf(base)) { _, msg, _, principal, _ -> if (principal) terminar(msg.data == "ok") }
+        w.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { val h = r.url.host ?: return true; return !(h == dominio || h.endsWith(".$dominio")) }
+            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = interceptar(r)
+            override fun onPageFinished(v: WebView, url: String) { if (!rodou && url.startsWith(base)) { rodou = true; v.evaluateJavascript(clicarJs(p, titulo), null) } }
+            override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) terminar(false) }
+            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean { terminar(false); return true }
+        }
+        fundo.addView(w, FrameLayout.LayoutParams(dp(420), dp(720)))
+        laco.postDelayed({ terminar(false) }, 90_000L)
+        w.loadUrl(loja(slug))
+    }
+
+    /** Uma frase para as abas de conta: está farmando? */
+    fun resumo(): String = when {
+        !logado -> "sem login"
+        !ligado -> "parada"
+        soWifi && medido() -> "pausada (dados móveis)"
+        vigias.isEmpty() -> "nenhuma live no ar"
+        vigias.keys.any { System.currentTimeMillis() - est(it).ultimoGanho < 13 * 60_000L } -> "▶ farmando · ${vigias.size} lives"
+        else -> "▶ aquecendo ${vigias.size} lives"
+    }
+    fun nomeConta() = usuario
 
     // ---------------- as lives escondidas ----------------
     private fun organizar() {
@@ -604,10 +747,11 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         setOnCheckedChangeListener { _, x -> f(x) }
     }
 
-    private fun desenhar() {
+    fun desenhar() {
         lista.removeAllViews()
+        lista.addView(a.barraContas(ns))
         val cab = cartao()
-        cab.addView(texto(if (logado) "$nome · ${usuario ?: "conectado"}" else nome, 18f, true))
+        cab.addView(texto((if (logado) "$nome · ${usuario ?: "conectado"}" else nome) + if (a.qtdContas(ns) > 1) "  (conta $conta)" else "", 18f, true))
         if (!logado) {
             cab.addView(texto("Entre na sua conta da $nome para o Idleterino assistir às lives oficiais do PokeIdle escondidas, sem som, e juntar pontos de canal para os bônus do jogo." +
                 if (twitch) "" else "\nNa Kick, use e-mail e senha (o Google não deixa entrar por app)."))
@@ -627,12 +771,32 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         }
         lista.addView(cab)
 
+        // 🛒 Boosts: escolhe o pacote e pega em todas as lives com pontos (de todas as contas), ou deixa pegar sozinho.
+        if (logado) lista.addView(cartao().apply {
+            addView(texto("🛒 BOOSTS", 11f, true, "#A9A2D4"))
+            addView(botao("Boost: ${nomePacote(alvo)}  ▾", false) {
+                AlertDialog.Builder(a).setTitle("Qual boost pegar?")
+                    .setSingleChoiceItems(pacotes.map { nomePacote(it) }.toTypedArray(), pacotes.indexOf(alvo)) { d, i -> a.boostEmTodas(ns) { it.alvo = pacotes[i] }; d.dismiss(); desenhar() }
+                    .setNegativeButton("Cancelar", null).show()
+            })
+            val n = a.prontosEmTodas(ns, alvo)
+            addView(botao("Pegar em todas as lives${if (a.qtdContas(ns) > 1) " de todas as contas" else ""} ($n)", true) {
+                var fila = 0
+                a.boostEmTodas(ns) { fila += it.pegarBoosts(alvo) }
+                android.widget.Toast.makeText(a, if (fila > 0) "🛒 Pegando ${nomePacote(alvo)} em $fila canais, um por vez." else "Nenhum canal com pontos para esse boost agora.", android.widget.Toast.LENGTH_SHORT).show()
+                desenhar()
+            }.apply { isEnabled = n > 0; alpha = if (n > 0) 1f else .5f })
+            addView(chave("Pegar sozinho (quando um canal alcança o preço)", pegarSozinho) { on -> a.boostEmTodas(ns) { it.pegarSozinho = on; if (on) it.pegarBoosts(it.alvo, auto = true) } })
+            val st = listOfNotNull(boostOcupado?.let { "pegando em ${est(it).nome.ifBlank { it }}…" + if (filaBoost.isNotEmpty()) " · fila ${filaBoost.size}" else "" }, ultimoBoost?.let { "último: $it" })
+            if (st.isNotEmpty()) addView(texto(st.joinToString("\n"), 12f, false, "#B7B0DD"))
+        })
+
         val cs = canais()
         val ordem = cs.sortedWith(compareByDescending<String> { vigias.containsKey(it) }.thenByDescending { est(it).live }.thenByDescending { est(it).sub }.thenByDescending { est(it).pontos ?: -1 })
         val card = cartao()
         card.addView(texto("CANAIS OFICIAIS · ${cs.count { est(it).live }} AO VIVO", 11f, true, "#A9A2D4"))
         for (slug in ordem) card.addView(linhaCanal(slug))
-        card.addView(texto("Toque no canal para abrir a loja (o chat) e resgatar os bônus do PokeIdle. O app não compra nada na loja sozinho. Segure o dedo para tirar o canal da lista.", 12f, false, "#8F88B8").apply { setPadding(0, dp(8), 0, 0) })
+        card.addView(texto("Toque no canal para abrir a loja (o chat) e resgatar à mão. Para pegar em todas de uma vez, use 🛒 Boosts. Segure o dedo para tirar o canal da lista.", 12f, false, "#8F88B8").apply { setPadding(0, dp(8), 0, 0) })
         lista.addView(card)
 
         val add = cartao()

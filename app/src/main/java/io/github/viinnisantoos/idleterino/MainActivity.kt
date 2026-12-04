@@ -137,12 +137,9 @@ class MainActivity : Activity() {
         val cheio = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         palco.addView(fundo, FrameLayout.LayoutParams(cheio))
         palco.addView(area, FrameLayout.LayoutParams(cheio))
-        for (ns in listOf("twitch", "kick")) {
-            val pl = Plataforma(this, ns, fundo)
-            plataformas.add(pl)
-            pl.tela.visibility = View.GONE
-            palco.addView(pl.tela, FrameLayout.LayoutParams(cheio))
-        }
+        this.palco = palco
+        // Até 4 contas por plataforma (03/12/2026): cada uma é uma Plataforma com perfil próprio; todas farmam juntas.
+        for (ns in listOf("twitch", "kick")) for (n in 1..qtdContas(ns)) criarConta(ns, n)
         raiz.addView(palco, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         val barra = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#141024")) }
         fun botao(t: String, f: () -> Unit) = Button(this).apply {
@@ -169,19 +166,72 @@ class MainActivity : Activity() {
         setContentView(janela)
         respeitarBarrasDoSistema(raiz)
         plataformas.forEach { it.iniciar() }
+        iniciado = true
         laco.post(eloCiclo)
     }
 
     // A cada minuto: se a Twitch/Kick está farmando aqui, avisa o Idleterino do PC (Wi-Fi de casa) para ele parar a dele.
     private val eloCiclo = object : Runnable {
         override fun run() {
-            val tw = plataformas.firstOrNull { it.twitch }?.farmandoAqui() ?: false
-            val kk = plataformas.firstOrNull { !it.twitch }?.farmandoAqui() ?: false
+            val tw = plataformas.any { it.twitch && it.farmandoAqui() }
+            val kk = plataformas.any { !it.twitch && it.farmandoAqui() }
             Elo.avisar(this@MainActivity, tw, kk)
             laco.postDelayed(this, 60_000L)
         }
     }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    // ---------------- várias contas da Twitch/Kick ----------------
+    private lateinit var palco: FrameLayout
+    private var iniciado = false
+    private val prefContas by lazy { getSharedPreferences("contas-plat", Context.MODE_PRIVATE) }
+    fun qtdContas(ns: String) = prefContas.getInt("qtd-$ns", 1).coerceIn(1, 4)
+    private fun contaAtual(ns: String) = prefContas.getInt("atual-$ns", 1).coerceIn(1, qtdContas(ns))
+    private fun criarConta(ns: String, n: Int): Plataforma {
+        plataformas.firstOrNull { it.ns == ns && it.conta == n }?.let { return it }
+        val pl = Plataforma(this, ns, fundo, n)
+        plataformas.add(pl)
+        pl.tela.visibility = View.GONE
+        palco.addView(pl.tela, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        if (iniciado) pl.iniciar()
+        return pl
+    }
+    private fun trocarConta(ns: String, n: Int) { prefContas.edit().putInt("atual-$ns", n).apply(); mostrar(ns) }
+    /** Faz o mesmo em todas as contas da plataforma (boost escolhido, pegar em todas, pegar sozinho). */
+    fun boostEmTodas(ns: String, f: (Plataforma) -> Unit) = plataformas.filter { it.ns == ns }.forEach(f)
+    fun prontosEmTodas(ns: String, alvo: String) = plataformas.filter { it.ns == ns }.sumOf { it.prontos(alvo) }
+    /** Abas "Conta 1 · Conta 2 · + Conta" no topo da Twitch/Kick, com o status de cada uma. */
+    fun barraContas(ns: String): View {
+        val rolar = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val linha = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(8)) }
+        val cor = Color.parseColor(if (ns == "twitch") "#A970FF" else "#53FC18")
+        fun chip(t: String, on: Boolean, f: () -> Unit) = Button(this).apply {
+            text = t; isAllCaps = false; textSize = 12f; setTextColor(Color.WHITE); setPadding(dp(12), dp(4), dp(12), dp(4)); minHeight = 0; minimumHeight = 0
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(Color.parseColor(if (on) "#2A2445" else "#17132A")); cornerRadius = dp(10).toFloat(); setStroke(dp(1), if (on) cor else Color.parseColor("#2A2445")) }
+            setOnClickListener { f() }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6) }
+        }
+        for (pl in plataformas.filter { it.ns == ns }.sortedBy { it.conta }) {
+            val nome = pl.nomeConta()?.let { " · $it" } ?: ""
+            linha.addView(chip("Conta ${pl.conta}$nome\n${pl.resumo()}", pl.conta == contaAtual(ns)) { trocarConta(ns, pl.conta) })
+        }
+        val q = qtdContas(ns)
+        if (q < 4) linha.addView(chip("+ Conta", false) {
+            prefContas.edit().putInt("qtd-$ns", q + 1).apply()
+            criarConta(ns, q + 1)
+            trocarConta(ns, q + 1)
+        })
+        if (q > 1 && contaAtual(ns) == q) linha.addView(chip("Remover conta $q", false) {
+            AlertDialog.Builder(this).setMessage("Remover a conta $q? As lives dela param. O login fica guardado: adicionando de novo, ela volta conectada.")
+                .setPositiveButton("Remover") { _, _ ->
+                    plataformas.firstOrNull { it.ns == ns && it.conta == q }?.let { it.parar(true); palco.removeView(it.tela); plataformas.remove(it) }
+                    prefContas.edit().putInt("qtd-$ns", q - 1).putInt("atual-$ns", q - 1).apply()
+                    mostrar(ns)
+                }.setNegativeButton("Cancelar", null).show()
+        })
+        rolar.addView(linha)
+        return rolar
+    }
 
     private fun montarContas() {
         laco.removeCallbacksAndMessages(null); falhas.clear(); laco.postDelayed(eloCiclo, 5_000L)
@@ -269,7 +319,7 @@ class MainActivity : Activity() {
         area.visibility = if (jogoNaTela) View.VISIBLE else View.INVISIBLE
         contas.firstOrNull()?.web?.visibility = if (qual == "principal") View.VISIBLE else View.GONE
         gradeAlts.visibility = if (qual == "alts") View.VISIBLE else View.GONE
-        for (p in plataformas) { val on = qual == p.ns; p.tela.visibility = if (on) View.VISIBLE else View.GONE; if (on) p.aoVoltarParaATela() }
+        for (p in plataformas) { val on = qual == p.ns && p.conta == contaAtual(p.ns); p.tela.visibility = if (on) View.VISIBLE else View.GONE; if (on) p.aoVoltarParaATela() }
         tabPrincipal.alpha = if (qual == "principal") 1f else .55f
         tabAlts.alpha = if (qual == "alts") 1f else .55f
         tabTwitch.alpha = if (qual == "twitch") 1f else .55f
@@ -502,7 +552,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        plataformas.firstOrNull { it.ns == aba }?.let { if (!it.voltar()) mostrar("principal"); return }
+        plataformas.firstOrNull { it.ns == aba && it.conta == contaAtual(aba) }?.let { if (!it.voltar()) mostrar("principal"); return }
         val atual = if (aba == "alts") (ampliada ?: contas.getOrNull(1)) else contas.firstOrNull()
         when {
             aba == "alts" && ampliada != null -> { val c = ampliada!!; alternarAmpliar(c, (c.celula as? ViewGroup)?.let { ((it.getChildAt(0) as ViewGroup).getChildAt(1) as Button) } ?: return) }
