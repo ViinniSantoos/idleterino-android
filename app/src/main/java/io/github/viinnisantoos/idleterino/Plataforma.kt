@@ -132,7 +132,8 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
     // ---------------- ciclo ----------------
     fun iniciar() {
         montarTela()
-        criarApi()
+        // Conta extra sem login não abre a página leitora (economiza memória): ela nasce quando a conta entra.
+        if (conta == 1 || cookieDeLogin() != null) criarApi()
         buscarParceiros()
         laco.postDelayed(ciclo, 90_000L)
     }
@@ -711,6 +712,7 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         rolagem.visibility = View.VISIBLE
         site?.loadUrl("about:blank")
         logado = cookieDeLogin() != null
+        if (logado && api == null) criarApi()
         desenhar()
         laco.postDelayed({ ler() }, 1200)
     }
@@ -816,7 +818,7 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
                 AlertDialog.Builder(a).setMessage("Sair da conta da $nome neste celular? As lives escondidas param.")
                     .setPositiveButton("Sair") { _, _ ->
                         vigias.keys.toList().forEach { pararVigia(it) }
-                        cookies().removeAllCookies { cookies().flush(); a.runOnUiThread { logado = false; usuario = null; estado.values.forEach { it.pontos = null; it.ganho = 0 }; desenhar() } }
+                        cookies().removeAllCookies { cookies().flush(); a.runOnUiThread { logado = false; usuario = null; estado.values.forEach { it.pontos = null; it.ganho = 0 }; if (conta > 1) { api?.let { destruir(it) }; api = null; apiPronto = false }; desenhar() } }
                     }.setNegativeButton("Cancelar", null).show()
             })
         })
