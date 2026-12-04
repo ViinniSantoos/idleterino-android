@@ -429,7 +429,7 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
     private fun tipoDe(tit: String) = when {
         Regex("\\bXP\\b", RegexOption.IGNORE_CASE).containsMatchIn(tit) -> "xp"
         Regex("capture", RegexOption.IGNORE_CASE).containsMatchIn(tit) -> "capture"
-        Regex("lure", RegexOption.IGNORE_CASE).containsMatchIn(tit) -> "lure"
+        Regex("lure|shiny", RegexOption.IGNORE_CASE).containsMatchIn(tit) -> "lure" // na Twitch o Lure é "Shiny Boost"
         else -> null
     }
     private fun horasDe(tit: String) = Regex("\\((\\d+)\\s*h\\)", RegexOption.IGNORE_CASE).find(tit)?.groupValues?.get(1)?.toIntOrNull() ?: 1
@@ -469,7 +469,7 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
 
     private fun clicarJs(p: String, titulo: String?): String {
         val (t, h) = p.split(":")
-        val re = when (t) { "xp" -> "\\\\bXP\\\\b"; "capture" -> "capture"; else -> "lure" }
+        val re = when (t) { "xp" -> "\\\\bXP\\\\b"; "capture" -> "capture"; else -> "lure|shiny" }
         return "(function(){var T=${JSONObject.quote((titulo ?: "").trim().lowercase())},K=new RegExp('$re','i'),H=$h;" +
             "var vis=function(e){return !!(e&&e.getClientRects().length)};var cl=function(e){return e.closest('button,[role=\"button\"]')||e};" +
             "var hr=function(x){var m=/\\((\\d+)\\s*h\\)/i.exec(x);return m?+m[1]:1};var f=0,n=0,tot=0;" +
