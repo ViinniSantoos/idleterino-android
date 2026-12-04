@@ -560,6 +560,16 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
     }
     var finsBonus: Map<String, Long> = emptyMap() // tipo -> fim (ms), lido do jogo
     private val autoTentou = HashMap<String, Long>()
+    /** O jogo identifica o bônus pelo PREÇO: Shiny 3 h = XP 10 h = 3.000 virou XP (04/12/2026). Compra só pacote com preço
+     *  único naquele canal: o mais perto do escolhido (no empate de distância, o menor). */
+    private fun pacoteSeguro(slug: String, t: String, h: Int): String? {
+        fun empata(hh: Int): Boolean {
+            val c = custo(slug, "$t:$hh") ?: return true
+            for (t2 in listOf("xp", "capture", "lure")) { if (t2 == t) continue; for (h2 in listOf(1, 3, 5, 10)) if (custo(slug, "$t2:$h2") == c) return true }
+            return false
+        }
+        return listOf(1, 3, 5, 10).sortedWith(compareBy({ Math.abs(it - h) }, { it })).firstOrNull { !empata(it) }?.let { "$t:$it" }
+    }
     private fun autoTick() {
         if (!autoOn || !logado || boostOcupado != null || filaBoost.isNotEmpty()) return
         a.fimBonus(ns) { fins ->
@@ -569,21 +579,20 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
             val ativos = ordemAuto().filter { ligadoAuto(it) }
             val saldo = canais().associateWith { est(it).pontos ?: 0L }
             fun pag(k: String, sem: String?, custoSem: Long) = canais().filter { s ->
-                val c = custo(s, "$k:${horasAuto(k)}"); c != null && (saldo[s] ?: 0L) - (if (s == sem) custoSem else 0L) >= c
+                val pp = pacoteSeguro(s, k, horasAuto(k)); val c = pp?.let { custo(s, it) }; c != null && (saldo[s] ?: 0L) - (if (s == sem) custoSem else 0L) >= c
             }
             for ((i, k) in ativos.withIndex()) {
                 val fim = fins[k] ?: 0L
                 if (fim - agora > 5 * 60_000L) continue
                 if (agora - (autoTentou[k] ?: 0L) < 10 * 60_000L) continue
-                val p = "$k:${horasAuto(k)}"
                 val acima = ativos.take(i)
                 val slug = pag(k, null, 0L).sortedByDescending { saldo[it] ?: 0L }.firstOrNull { s ->
-                    val c = custo(s, p) ?: return@firstOrNull false
+                    val c = pacoteSeguro(s, k, horasAuto(k))?.let { custo(s, it) } ?: return@firstOrNull false
                     acima.all { kk -> pag(kk, null, 0L).isEmpty() || pag(kk, s, c).isNotEmpty() }
                 } ?: continue
                 autoTentou[k] = agora
                 filaBoost.addLast(slug)
-                rodarBoost(p)
+                rodarBoost(pacoteSeguro(slug, k, horasAuto(k)) ?: "$k:${horasAuto(k)}")
                 return@fimBonus
             }
             desenhar()
