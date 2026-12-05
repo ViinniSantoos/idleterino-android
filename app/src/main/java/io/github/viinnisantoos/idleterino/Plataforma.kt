@@ -467,10 +467,10 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         return n
     }
 
-    private fun clicarJs(p: String, titulo: String?): String {
+    private fun clicarJs(p: String, titulo: String?, preco: Long): String {
         val (t, h) = p.split(":")
         val re = when (t) { "xp" -> "\\\\bXP\\\\b"; "capture" -> "capture"; else -> "lure|shiny" }
-        return "(function(){var T=${JSONObject.quote((titulo ?: "").trim().lowercase())},K=new RegExp('$re','i'),H=$h;" +
+        return "(function(){var T=${JSONObject.quote((titulo ?: "").trim().lowercase())},K=new RegExp('$re','i'),H=$h,C=$preco;" +
             "var vis=function(e){return !!(e&&e.getClientRects().length)};var cl=function(e){return e.closest('button,[role=\"button\"]')||e};" +
             "var hr=function(x){var m=/\\((\\d+)\\s*h\\)/i.exec(x);return m?+m[1]:1};var f=0,n=0,tot=0;" +
             "var t=setInterval(function(){n++;tot++;" +
@@ -479,10 +479,10 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
             "var b=bs.find(function(x){return /pontos|points|recompensa|reward|saldo|balance/i.test((x.getAttribute('aria-label')||'')+' '+(x.title||'')+' '+(x.getAttribute('data-testid')||''))})||(box?bs[0]:null);" +
             "if(b){b.click();f=1;n=0}}" +
             "else if(f===1){var fs=[].slice.call(document.querySelectorAll('p,span,div,button')).filter(function(e){return vis(e)&&e.textContent.length<80&&![].some.call(e.children,function(c){return c.textContent===e.textContent})});" +
-            "var a=T?(fs.find(function(e){return e.textContent.trim().toLowerCase()===T})||fs.find(function(e){return e.textContent.trim().toLowerCase().indexOf(T)>=0})):" +
+            "var a=T?fs.find(function(e){return e.textContent.trim().toLowerCase()===T}):" +
             "fs.find(function(e){return K.test(e.textContent)&&/15\\s*%|pokeidle|b[oô]nus/i.test(e.textContent)&&hr(e.textContent)===H});" +
             "if(a){cl(a).click();f=2;n=0}else if(n>=12){f=0;n=0}}" +
-            "else if(f===2){var ok=[].slice.call(document.querySelectorAll('button')).find(function(b){return vis(b)&&!b.disabled&&/resgatar|redeem|confirmar|confirm/i.test(b.textContent||'')&&!/cancel/i.test(b.textContent||'')});" +
+            "else if(f===2){var ok=[].slice.call(document.querySelectorAll('button')).find(function(b){var d=(b.textContent||'').replace(/[^0-9]/g,'');return vis(b)&&!b.disabled&&!/cancel/i.test(b.textContent||'')&&(!C||d===String(C))&&(/resgatar|redeem|confirmar|confirm/i.test(b.textContent||'')||d===String(C))});" +
             "if(ok){ok.click();clearInterval(t);IdleterinoBoost.postMessage('ok');return}}" +
             "if(tot>90){clearInterval(t);IdleterinoBoost.postMessage('nao')}},500)})();"
     }
@@ -526,7 +526,7 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { val h = r.url.host ?: return true; return !(h == dominio || h.endsWith(".$dominio")) }
             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = interceptar(r)
-            override fun onPageFinished(v: WebView, url: String) { if (!rodou && url.startsWith(base)) { rodou = true; v.evaluateJavascript(clicarJs(p, titulo), null) } }
+            override fun onPageFinished(v: WebView, url: String) { if (!rodou && url.startsWith(base)) { rodou = true; v.evaluateJavascript(clicarJs(p, titulo, if (twitch) c else 0L), null) } }
             override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) terminar(false) }
             override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean { terminar(false); return true }
         }
