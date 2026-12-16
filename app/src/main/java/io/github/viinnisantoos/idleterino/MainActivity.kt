@@ -406,6 +406,10 @@ class MainActivity : Activity() {
             if (alt) partes.append("localStorage.setItem('cfg-ultra','1');localStorage.setItem('cfg-economia','0');localStorage.setItem('cfg-otimizado','0');")
             partes.append("}catch(e){}")
             WebViewCompat.addDocumentStartJavaScript(web, partes.toString(), ORIGEM)
+            // ✨ 15/12/2026 (PC 0.3.93, medido): os enfeites do jogo que piscam sem parar (botão de afiliado, números da economia,
+            // selos) faziam a tela inteira redesenhar ~110 vezes por segundo — no PC, metade da CPU do app. No celular vale para
+            // TODAS as contas (bateria): só as animações em loop infinito param; o jogo segue atualizando normal.
+            WebViewCompat.addDocumentStartJavaScript(web, "setInterval(function(){try{if(document.hidden||!document.getAnimations)return;document.getAnimations().forEach(function(an){try{var t=an.effect&&an.effect.getTiming();if(t&&t.iterations===Infinity&&an.playState==='running')an.pause()}catch(e){}})}catch(e){}},1000);", ORIGEM)
             WebViewCompat.addDocumentStartJavaScript(web, lerAsset("nucleo.js"), ORIGEM)
             WebViewCompat.addDocumentStartJavaScript(web, lerAsset("painel.js"), ORIGEM)
         }

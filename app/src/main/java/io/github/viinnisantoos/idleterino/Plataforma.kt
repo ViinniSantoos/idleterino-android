@@ -423,6 +423,7 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
     // Abre a loja oficial do canal (o chat) escondida, abre os pontos, toca na recompensa do pacote escolhido e confirma.
     // Um canal por vez. Só conta como pego quando o saldo do canal cai pelo menos o preço.
     private val PRECO_KICK = mapOf("xp" to 200L, "capture" to 500L, "lure" to 1000L)
+    private val PRECO_TWITCH = mapOf("xp" to 300L, "capture" to 500L, "lure" to 1000L)
     private val NOME_TIPO = mapOf("xp" to "XP", "capture" to "Capture Boost", "lure" to "Secret Lure")
     val pacotes = listOf("xp", "capture", "lure").flatMap { t -> listOf(1, 3, 5, 10).map { h -> "$t:$h" } }
     fun nomePacote(p: String): String { val (t, h) = p.split(":"); return "${NOME_TIPO[t]} · $h h" }
@@ -443,7 +444,9 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
     /** Preço do pacote neste canal (null = o canal não vende esse pacote). */
     private fun custo(slug: String, p: String): Long? {
         val (t, h) = p.split(":"); val horas = h.toInt()
-        return if (twitch) est(slug).recompensas.firstOrNull { it.tipo == t && it.horas == horas }?.custo else PRECO_KICK[t]?.times(horas)
+        // 15/12/2026 (PC 0.3.92): o jogo identifica o bônus pelo PREÇO. Na Twitch, só a recompensa de preço padrão (300/500/1.000
+        // por hora): o mecmeno tem "XP (5h)" por 650 e por 1.500, e o de 650 o jogo não sabe o que é.
+        return if (twitch) est(slug).recompensas.firstOrNull { it.tipo == t && it.horas == horas && it.custo == PRECO_TWITCH[t]?.times(horas) }?.custo else PRECO_KICK[t]?.times(horas)
     }
     fun prontos(p: String = alvo) = if (!logado) 0 else canais().count { s -> val c = custo(s, p); c != null && (est(s).pontos ?: 0) >= c }
 
@@ -496,7 +499,7 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         boostOcupado = slug
         tentativaBoost[slug] = System.currentTimeMillis()
         desenhar()
-        val titulo = if (twitch) est(slug).recompensas.firstOrNull { "${it.tipo}:${it.horas}" == p }?.titulo else null
+        val titulo = if (twitch) est(slug).recompensas.firstOrNull { "${it.tipo}:${it.horas}" == p && it.custo == c }?.titulo else null
         val w = novaWeb()
         val chrome = Regex("Chrome/[\\d.]+").find(w.settings.userAgentString)?.value ?: "Chrome/130.0.0.0"
         w.settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
@@ -515,6 +518,9 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
                 laco.postDelayed({
                     val depois = est(slug).pontos ?: antes
                     val pego = clicou && antes - depois >= c * 9 / 10
+                    // Compra do Bônus automático: espera o jogo mostrar as horas novas (conferirCredito).
+                    val au = autoDaVez; autoDaVez = null
+                    if (pego && au != null && au.first == p) aguardando[p.split(":")[0]] = Aguardo(System.currentTimeMillis(), nomeCanal, p.split(":")[1].toInt(), au.second)
                     ultimoBoost = (if (pego) "✓ " else "⚠ ") + nomeCanal
                     android.widget.Toast.makeText(a, if (pego) "🛒 $nomeCanal: ${nomePacote(p)} resgatado (−${nf(c)} pts)" else "⚠ $nomeCanal: não deu para resgatar ${nomePacote(p)}. Toque no canal para pegar à mão.", android.widget.Toast.LENGTH_SHORT).show()
                     desenhar()
@@ -549,7 +555,7 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
     }
     fun subirAuto(t: String) { val l = ordemAuto().toMutableList(); val i = l.indexOf(t); if (i > 0) { l.removeAt(i); l.add(i - 1, t); prefs.edit().putString("autoOrdem", l.joinToString(",")).apply() } }
     fun ligadoAuto(t: String) = prefs.getBoolean("autoLig_$t", t == "xp")
-    fun ligarAuto(t: String, v: Boolean) { prefs.edit().putBoolean("autoLig_$t", v).apply() }
+    fun ligarAuto(t: String, v: Boolean) { naoCreditado.remove(t); prefs.edit().putBoolean("autoLig_$t", v).apply() }
     fun horasAuto(t: String) = prefs.getInt("autoH_$t", 1).let { if (it in listOf(1, 3, 5, 10)) it else 1 }
     fun mudarHorasAuto(t: String, h: Int) { prefs.edit().putInt("autoH_$t", h).apply() }
     /** Copia a configuração de outra conta (botão "Usar em todas as contas"). */
@@ -559,6 +565,25 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         e.apply()
     }
     var finsBonus: Map<String, Long> = emptyMap() // tipo -> fim (ms), lido do jogo
+    // ✅ CONFERE NO JOGO (15/12/2026, igual ao PC 0.3.92): o jogo leva 1–2 min para mostrar o bônus resgatado. Depois de cada
+    // compra automática o cartão diz "esperando o jogo"; se em 10 min o jogo não mostrar as horas novas, avisa e pausa a compra
+    // automática daquele bônus (os pontos não somem em outros canais). Desligar e ligar o bônus tira a pausa.
+    class Aguardo(val t: Long, val canal: String, val horas: Int, val fimAntes: Long)
+    private val aguardando = HashMap<String, Aguardo>()
+    private val naoCreditado = HashMap<String, Aguardo>()
+    private var autoDaVez: Pair<String, Long>? = null // pacote da compra automática em andamento + fim do bônus antes dela
+    private fun conferirCredito(fins: Map<String, Long>) {
+        val agora = System.currentTimeMillis()
+        for ((k, g) in aguardando.toMap()) {
+            val creditou = (fins[k] ?: 0L) >= maxOf(g.fimAntes, g.t) + g.horas * 3_600_000L - 5 * 60_000L
+            if (!creditou && agora - g.t < 10 * 60_000L) continue
+            aguardando.remove(k)
+            if (creditou) { naoCreditado.remove(k); continue }
+            if ((fins.values.maxOrNull() ?: 0L) == 0L) continue // sem leitura do jogo: sem como saber
+            naoCreditado[k] = g
+            android.widget.Toast.makeText(a, "⚠ O jogo não mostrou o ${NOME_TIPO[k]} resgatado em ${g.canal}. A compra automática dele ficou pausada.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     private val autoTentou = HashMap<String, Long>()
     /** O jogo identifica o bônus pelo PREÇO: Shiny 3 h = XP 10 h = 3.000 virou XP (04/12/2026). Compra só pacote com preço
      *  único naquele canal: o mais perto do escolhido (no empate de distância, o menor). */
@@ -574,9 +599,10 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         if (!autoOn || !logado || boostOcupado != null || filaBoost.isNotEmpty()) return
         a.fimBonus(ns) { fins ->
             finsBonus = fins
+            conferirCredito(fins)
             if (!autoOn || boostOcupado != null || filaBoost.isNotEmpty()) return@fimBonus
             val agora = System.currentTimeMillis()
-            val ativos = ordemAuto().filter { ligadoAuto(it) }
+            val ativos = ordemAuto().filter { ligadoAuto(it) && it !in naoCreditado && it !in aguardando }
             val saldo = canais().associateWith { est(it).pontos ?: 0L }
             fun pag(k: String, sem: String?, custoSem: Long) = canais().filter { s ->
                 val pp = pacoteSeguro(s, k, horasAuto(k)); val c = pp?.let { custo(s, it) }; c != null && (saldo[s] ?: 0L) - (if (s == sem) custoSem else 0L) >= c
@@ -592,7 +618,9 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
                 } ?: continue
                 autoTentou[k] = agora
                 filaBoost.addLast(slug)
-                rodarBoost(pacoteSeguro(slug, k, horasAuto(k)) ?: "$k:${horasAuto(k)}")
+                val pac = pacoteSeguro(slug, k, horasAuto(k)) ?: "$k:${horasAuto(k)}"
+                autoDaVez = pac to fim
+                rodarBoost(pac)
                 return@fimBonus
             }
             desenhar()
@@ -665,6 +693,7 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         destruir(w)
     }
 
+    private val STRIPE = listOf("js.stripe.com", "m.stripe.network", "stripe.network", "r.stripe.com")
     private val BLOQUEADOS = listOf("googlesyndication.com", "doubleclick.net", "googletagmanager.com", "google-analytics.com",
         "googleadservices.com", "adservice.google.com", "imasdk.googleapis.com", "amazon-adsystem.com", "facebook.net",
         "criteo.com", "criteo.net", "adnxs.com", "rubiconproject.com", "pubmatic.com", "taboola.com", "hotjar.com", "clarity.ms", "scorecardresearch.com")
@@ -674,6 +703,10 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         val u = r.url
         val h = u.host ?: return null
         if (BLOQUEADOS.any { h == it || h.endsWith(".$it") }) return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+        // 15/12/2026 (PC 0.3.91/0.3.92, medido): na página da Kick, o Stripe (pagamento, ~280 MB por live) e o popup de
+        // recompensas (Natal/diária/semanal: 3 vídeos de até 1348×1080 em loop) não servem para nada numa janela escondida.
+        if (!twitch && (STRIPE.any { h == it || h.endsWith(".$it") } || (h == "static.kick.com" && u.path?.startsWith("/rewards/") == true)))
+            return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
         if (r.method != "GET" || u.path?.endsWith(".m3u8") != true) return null
         val mestre = if (twitch) h == "usher.ttvnw.net" else h.endsWith("live-video.net") && u.path?.contains("/api/video/v1/") == true
         if (!mestre) return null
@@ -842,12 +875,16 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
             addView(texto("⚡ BÔNUS AUTOMÁTICO", 11f, true, "#A9A2D4"))
             val ligados = ordemAuto().filter { ligadoAuto(it) }
             addView(texto(if (!autoOn) "Desligado. Ligue e o app renova seus bônus sozinho, 5 min antes de acabar." else if (ligados.isEmpty()) "Ligado, mas nenhum bônus marcado para comprar." else "Ligado · renova " + ligados.joinToString(" → ") { NOME_TIPO[it] ?: it } + " 5 min antes de acabar, nessa ordem.", 12f, false, "#B7B0DD"))
-            addView(chave("Trocar pontos sozinho", autoOn) { on -> autoOn = on; if (on) autoTick(); desenhar() })
+            addView(chave("Trocar pontos sozinho", autoOn) { on -> autoOn = on; naoCreditado.clear(); if (on) autoTick(); desenhar() })
             val agora = System.currentTimeMillis()
             ordemAuto().forEachIndexed { i, t ->
                 val fim = finsBonus[t] ?: 0L
                 val linha = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(4)) }
-                val est = if (fim > agora) { val m = (fim - agora) / 60_000L; "Ativo · ${m / 60}h${(m % 60).toString().padStart(2, '0')}" } else if (ligadoAuto(t)) "Inativo · compra na próxima leitura" else "Desligado"
+                val hora = { x: Long -> SimpleDateFormat("HH:mm", Locale.US).format(Date(x)) }
+                val ag = aguardando[t]; val nc = naoCreditado[t]
+                val est = if (ag != null) "Comprado às ${hora(ag.t)} · esperando o jogo mostrar (1–2 min)"
+                    else if (nc != null) "Pausado: o jogo não mostrou o resgatado às ${hora(nc.t)} em ${nc.canal}. Desligue e ligue para voltar"
+                    else if (fim > agora) { val m = (fim - agora) / 60_000L; "Ativo · ${m / 60}h${(m % 60).toString().padStart(2, '0')}" } else if (ligadoAuto(t)) "Inativo · compra na próxima leitura" else "Desligado"
                 linha.addView(texto("${i + 1}º  ${NOME_TIPO[t]}  ·  $est", 14f, true, if (fim > agora) "#7DF0B0" else "#E8E4FF"))
                 val bts = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
                 val p = "$t:${horasAuto(t)}"

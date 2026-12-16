@@ -5,7 +5,8 @@
 const fs = require('fs');
 const path = require('path');
 const raiz = path.join(__dirname, '..');
-const pc = path.join(raiz, '..', 'idleterino');
+// IDLETERINO_PC: outra pasta do PC (ex.: a cópia limpa de uma versão), quando a principal tem mudanças não salvas.
+const pc = process.env.IDLETERINO_PC || path.join(raiz, '..', 'idleterino');
 const destino = path.join(raiz, 'app', 'src', 'main', 'assets');
 fs.mkdirSync(destino, { recursive: true });
 
