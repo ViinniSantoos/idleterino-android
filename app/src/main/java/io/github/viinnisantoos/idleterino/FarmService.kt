@@ -93,8 +93,10 @@ object Avisos {
         nm.createNotificationChannel(NotificationChannel(CANAL_FARM, "Modo farm", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CANAL_AVISOS, "Avisos do jogo", NotificationManager.IMPORTANCE_DEFAULT))
     }
-    fun mostrar(c: Context, titulo: String, texto: String) {
-        val abrir = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+    /** [aba]: a aba que abre ao tocar (ex.: "trader"); sem ela, o app abre onde estava. */
+    fun mostrar(c: Context, titulo: String, texto: String, aba: String? = null) {
+        val i = Intent(c, MainActivity::class.java).apply { if (aba != null) putExtra("aba", aba) }
+        val abrir = PendingIntent.getActivity(c, if (aba != null) 7 else 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(c, CANAL_AVISOS).setSmallIcon(android.R.drawable.star_on)
             .setContentTitle(titulo).setContentText(texto).setStyle(Notification.BigTextStyle().bigText(texto))
             .setContentIntent(abrir).setAutoCancel(true)

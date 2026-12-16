@@ -80,6 +80,9 @@ class MainActivity : Activity() {
     private lateinit var tabAlts: Button
     private lateinit var tabTwitch: Button
     private lateinit var tabKick: Button
+    private lateinit var tabTrader: Button
+    // 📈 Trader (16/12/2026): a tela do Trader do PC, numa página do próprio app por cima da conta principal (Trader.kt).
+    private var trader: Trader? = null
     // Lives da Twitch/Kick tocam aqui, ATRÁS das abas (escondidas, mas "na tela" para o vídeo andar).
     private lateinit var fundo: FrameLayout
     private val plataformas = mutableListOf<Plataforma>()
@@ -103,7 +106,16 @@ class MainActivity : Activity() {
         vigiarRede()
         pedirPermissaoDeAviso()
         Atualizacao.verificar(this)
-        importarSeVeio(intent)
+        if (!abrirAbaSeVeio(intent)) importarSeVeio(intent)
+    }
+
+    /** Toque numa notificação do Trader: abre a aba dele. */
+    private fun abrirAbaSeVeio(i: Intent?): Boolean {
+        if (i?.getStringExtra("aba") != "trader") return false
+        i.removeExtra("aba")
+        mostrar("trader")
+        trader?.abrirTela()
+        return true
     }
 
     // BARRAS DO SISTEMA (Shimoda, Galaxy S26, 13/11/2026: "não consigo clicar, tá embaixo dos botões do Android"): do
@@ -143,7 +155,7 @@ class MainActivity : Activity() {
         raiz.addView(palco, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         val barra = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#141024")) }
         fun botao(t: String, f: () -> Unit) = Button(this).apply {
-            text = t; isAllCaps = false; setTextColor(Color.WHITE); textSize = 13f; setBackgroundColor(Color.TRANSPARENT); setPadding(0, 0, 0, 0); setOnClickListener { f() }
+            text = t; isAllCaps = false; setTextColor(Color.WHITE); textSize = 12f; setBackgroundColor(Color.TRANSPARENT); setPadding(0, 0, 0, 0); setOnClickListener { f() }
         }
         tabPrincipal = botao("⭐ Principal") { mostrar("principal") }
         tabAlts = botao("👥 ALTs") { mostrar("alts") }
@@ -153,6 +165,8 @@ class MainActivity : Activity() {
         tabKick = botao("🟢 Kick") { mostrar("kick") }
         barra.addView(tabTwitch, LinearLayout.LayoutParams(0, dp(48), 1f))
         barra.addView(tabKick, LinearLayout.LayoutParams(0, dp(48), 1f))
+        tabTrader = botao("📈 Trader") { mostrar("trader") }
+        barra.addView(tabTrader, LinearLayout.LayoutParams(0, dp(48), 1f))
         raiz.addView(barra, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         // "Manter a tela ligada": por cima de tudo, uma tela PRETA que entra depois de 1 min sem toque (com o brilho no
         // mínimo). O jogo continua "na tela" por baixo (nada congela) e gasta pouca bateria; um toque acorda.
@@ -250,6 +264,8 @@ class MainActivity : Activity() {
 
     private fun montarContas() {
         laco.removeCallbacksAndMessages(null); falhas.clear(); laco.postDelayed(eloCiclo, 5_000L)
+        // Com licença guardada, o Trader abre junto (segue comprando/avisando sem a pessoa abrir a aba).
+        if (trader == null && Trader.temLicenca(this)) laco.postDelayed({ garantirTrader() }, 8_000L)
         for (c in contas) { c.script?.remove(); (c.web.parent as? ViewGroup)?.removeView(c.web); c.web.destroy() }
         contas.clear(); area.removeAllViews(); gradeAlts.removeAllViews(); ampliada = null
         val nicks = Contas.ordem(this)
@@ -330,16 +346,33 @@ class MainActivity : Activity() {
 
     private fun mostrar(qual: String) {
         aba = qual
+        val noTrader = qual == "trader"
         val jogoNaTela = qual == "principal" || qual == "alts"
-        area.visibility = if (jogoNaTela) View.VISIBLE else View.INVISIBLE
-        contas.firstOrNull()?.web?.visibility = if (qual == "principal") View.VISIBLE else View.GONE
+        // No Trader, a conta principal segue "na tela" (por baixo): é nela que o Trader compra, e assim ela não fica lenta.
+        area.visibility = if (jogoNaTela || noTrader) View.VISIBLE else View.INVISIBLE
+        contas.firstOrNull()?.web?.visibility = if (qual == "principal" || noTrader) View.VISIBLE else View.GONE
         gradeAlts.visibility = if (qual == "alts") View.VISIBLE else View.GONE
+        if (noTrader) garantirTrader().web.apply { visibility = View.VISIBLE; bringToFront() } else trader?.web?.visibility = View.GONE
+        tabTrader.alpha = if (noTrader) 1f else .55f
         for (p in plataformas) { val on = qual == p.ns && p.conta == contaAtual(p.ns); p.tela.visibility = if (on) View.VISIBLE else View.GONE; if (on) p.aoVoltarParaATela() }
         tabPrincipal.alpha = if (qual == "principal") 1f else .55f
         tabAlts.alpha = if (qual == "alts") 1f else .55f
         tabTwitch.alpha = if (qual == "twitch") 1f else .55f
         tabKick.alpha = if (qual == "kick") 1f else .55f
     }
+
+    // ---------------- 📈 Trader ----------------
+    private fun garantirTrader(): Trader {
+        trader?.let { return it }
+        val t = Trader(this) { contas.firstOrNull()?.web }
+        t.web.visibility = if (aba == "trader") View.VISIBLE else View.GONE
+        palco.addView(t.web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        trader = t
+        return t
+    }
+    /** O navegador do Trader caiu (falta de memória): abre de novo. */
+    fun recriarTrader() { trader?.destruir(); trader = null; if (aba == "trader" || Trader.temLicenca(this)) garantirTrader() }
+    fun irParaPrincipal() { if (aba != "principal") mostrar("principal") }
 
     // ---------------- cada conta: um navegador interno fechado, com o perfil dela ----------------
     @SuppressLint("SetJavaScriptEnabled")
@@ -448,7 +481,10 @@ class MainActivity : Activity() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         WebViewCompat.addWebMessageListener(web, "IdleterinoApp", ORIGEM) { _: WebView, msg: WebMessageCompat, origem: Uri, principal: Boolean, resposta: JavaScriptReplyProxy ->
             if (!principal || origem.host != "pokeidle.io") return@addWebMessageListener
-            val j = try { JSONObject(msg.data ?: return@addWebMessageListener) } catch (_: Exception) { return@addWebMessageListener }
+            val dado = msg.data ?: return@addWebMessageListener
+            // Resposta do jogo a um pedido do Trader: só vale da conta principal.
+            if (dado.startsWith("TR:")) { if (contas.firstOrNull()?.web == web) trader?.resultado(dado); return@addWebMessageListener }
+            val j = try { JSONObject(dado) } catch (_: Exception) { return@addWebMessageListener }
             val d = j.optJSONObject("dados") ?: JSONObject()
             val valor: Any? = when (j.optString("acao")) {
                 "versao" -> packageManager.getPackageInfo(packageName, 0).versionName
@@ -481,6 +517,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == Atualizacao.ACAO) { Atualizacao.resultado(this, intent); return }
+        if (abrirAbaSeVeio(intent)) return
         importarSeVeio(intent)
     }
 
@@ -572,6 +609,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         plataformas.firstOrNull { it.ns == aba && it.conta == contaAtual(aba) }?.let { if (!it.voltar()) mostrar("principal"); return }
+        if (aba == "trader") { mostrar("principal"); return }
         val atual = if (aba == "alts") (ampliada ?: contas.getOrNull(1)) else contas.firstOrNull()
         when {
             aba == "alts" && ampliada != null -> { val c = ampliada!!; alternarAmpliar(c, (c.celula as? ViewGroup)?.let { ((it.getChildAt(0) as ViewGroup).getChildAt(1) as Button) } ?: return) }
@@ -586,7 +624,7 @@ class MainActivity : Activity() {
         laco.removeCallbacksAndMessages(null)
         redeCb?.let { try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(it) } catch (_: Exception) {} }
         plataformas.forEach { it.parar(!FarmService.ligado) }
-        if (!FarmService.ligado) contas.forEach { it.web.destroy() }
+        if (!FarmService.ligado) { contas.forEach { it.web.destroy() }; trader?.destruir() }
         super.onDestroy()
     }
 

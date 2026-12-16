@@ -24,4 +24,14 @@ const svg = fs.readFileSync(path.join(pc, 'renderer', 'pix-qr.svg'), 'utf8').tri
 const painel = fs.readFileSync(path.join(raiz, 'web', 'painel.src.js'), 'utf8')
   .replace('__PIX_SVG__', JSON.stringify(svg)).replace('__PIX_COPIA__', JSON.stringify(copia)).replace('__PIX_CHAVE__', JSON.stringify(chave));
 fs.writeFileSync(path.join(destino, 'painel.js'), painel);
-console.log('nucleo.js', corpo.length, 'bytes · painel.js', painel.length, 'bytes');
+
+// 📈 TRADER: a página do Trader no celular (web/trader) + a tela do PC que ela reaproveita (estilo, planos, retratos) +
+// o código do Trader CRIPTOGRAFADO (o mesmo trader-codigo.idlcode que vai em cada versão do PC; fica fora do Git).
+const tr = path.join(destino, 'trader');
+fs.mkdirSync(tr, { recursive: true });
+for (const n of ['style.css', 'tokens.css', 'premium.js', 'retrato.js']) fs.copyFileSync(path.join(pc, 'renderer', n), path.join(tr, n));
+for (const n of fs.readdirSync(path.join(raiz, 'web', 'trader'))) fs.copyFileSync(path.join(raiz, 'web', 'trader', n), path.join(tr, n));
+const codigo = path.join(pc, 'trader-codigo.idlcode');
+let versaoCodigo = 'FALTANDO';
+if (fs.existsSync(codigo)) { fs.copyFileSync(codigo, path.join(tr, 'trader-codigo.idlcode')); versaoCodigo = JSON.parse(fs.readFileSync(codigo, 'utf8')).versao; }
+console.log('nucleo.js', corpo.length, 'bytes · painel.js', painel.length, 'bytes · trader-codigo', versaoCodigo);

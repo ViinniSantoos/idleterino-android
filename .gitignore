@@ -7,3 +7,6 @@ app/build/
 *.apk
 
 saida/
+
+# O código do Trader (criptografado) entra no APK pelo scripts/gerar-assets.js, nunca no Git.
+*.idlcode

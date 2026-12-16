@@ -1,0 +1,28 @@
+/* Idleterino no celular — o Trader do PC numa tela estreita: a barra do menu vira uma faixa em cima, as páginas ocupam a
+   largura toda e as grades de várias colunas viram uma coluna só. */
+html, body { height: 100%; }
+body { flex-direction: column; font-size: 13px; -webkit-tap-highlight-color: transparent; }
+#rail { width: auto; flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; padding: 6px 10px; border-right: 0; border-bottom: 1px solid var(--line); }
+#rail .nav { width: auto; flex-direction: row; gap: 6px; padding: 6px 12px; }
+#rail .nav span { font-size: 13px; }
+#rail .nav svg { width: 18px; height: 18px; }
+#rail .nav.on::before { display: none; }
+#tr-cel-status { margin-left: auto; color: var(--dim); font-size: 11.5px; }
+#pages { flex: 1; min-height: 0; }
+.page { padding: 12px 10px 70px; -webkit-overflow-scrolling: touch; }
+.page-head { flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-bottom: 12px; }
+.page-head h1 { font-size: 20px; }
+.tr-cel-inicio { padding: 30px 8px; text-align: center; }
+.tr-cel-inicio .sub { font-size: 14px; line-height: 1.5; }
+
+/* Grades e linhas largas do PC: uma coluna, quebrando linha. */
+.page [class*="grid"], .page [class*="grade"], .prem-planos { grid-template-columns: 1fr !important; }
+.page .actions, .page .linha, .page .row { flex-wrap: wrap; }
+.page table { display: block; overflow-x: auto; max-width: 100%; }
+.page input, .page select { max-width: 100%; font-size: 14px; }
+.page button { min-height: 34px; }
+.card { max-width: 100%; overflow-wrap: anywhere; }
+#modal-card { width: 94vw; max-height: 88vh; padding: 16px; }
+#toasts { bottom: 14px; width: 92vw; }
+.toast { text-align: center; }
+.cel-meio { flex-direction: column; }

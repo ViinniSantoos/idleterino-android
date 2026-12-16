@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Trader</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="celular.css">
+</head>
+<body>
+  <!-- A barra de cima: os botões "Trader" (trader.js) e "Trader" dos planos (premium.js) entram depois deste âncora. -->
+  <nav id="rail">
+    <button class="nav" data-page="pve" hidden></button>
+    <span id="tr-cel-status"></span>
+  </nav>
+  <main id="pages">
+    <section class="page" id="page-inicio">
+      <div class="tr-cel-inicio">
+        <h1>📈 Trader</h1>
+        <p class="sub" id="tr-cel-msg">Abrindo…</p>
+      </div>
+    </section>
+    <section class="page" id="page-trader"></section>
+  </main>
+  <div id="modal" hidden><div id="modal-card"></div></div>
+  <div id="toasts"></div>
+  <script src="app.js"></script>
+  <script src="retrato.js"></script>
+  <script src="premium.js"></script>
+  <script>iniciarTraderCelular();</script>
+</body>
+</html>
