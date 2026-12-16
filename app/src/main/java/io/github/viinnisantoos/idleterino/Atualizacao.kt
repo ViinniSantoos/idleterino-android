@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import org.json.JSONObject
 import java.io.File
@@ -34,6 +35,8 @@ object Atualizacao {
     @Volatile var progresso = -1      // -1 = nada; 0..99 = baixando; 100 = pronta para instalar
     @Volatile var erro: String? = null
     @Volatile private var sessao = -1
+    /** Foi liberar "Instalar apps desconhecidos" nos Ajustes: ao voltar para o app, a instalação segue sozinha. */
+    @Volatile var esperandoPermissao = false
     private var avisouPronta = false
 
     fun estado(): JSONObject = JSONObject().put("versao", nova ?: JSONObject.NULL).put("progresso", progresso).put("erro", erro ?: JSONObject.NULL)
@@ -128,6 +131,11 @@ object Atualizacao {
             if (nova != null && progresso < 0) { progresso = 0; erro = null; thread { progresso = -1; baixar(a) } } else if (nova == null) baixarPeloNavegador(a)
             return
         }
+        // PERMISSÃO (16/12/2026, Xiaomi/Samsung: "INSTALL_FAILED_INTERNAL_ERROR: Permission denied"): sem "Instalar apps
+        // desconhecidos" liberado para o Idleterino, vários Android recusam a instalação com esse erro em vez de pedir.
+        // Agora o app pede antes e abre a tela dos Ajustes onde se libera; voltando, instala sozinho.
+        if (Build.VERSION.SDK_INT >= 26 && !a.packageManager.canRequestPackageInstalls()) { pedirPermissao(a); return }
+        esperandoPermissao = false
         thread {
             try {
                 if (!eDoIdleterino(a, f)) throw Exception("O arquivo baixado não é o Idleterino oficial.")
@@ -142,8 +150,38 @@ object Atualizacao {
                     val pend = PendingIntent.getActivity(a, 3, volta, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
                     s.commit(pend.intentSender)
                 }
-            } catch (e: Exception) { erro = (e.message ?: e.javaClass.simpleName).take(160); a.runOnUiThread { Toast.makeText(a, "Não deu para atualizar: ${e.message}", Toast.LENGTH_LONG).show() } }
+            } catch (e: Exception) { erro = (e.message ?: e.javaClass.simpleName).take(160); a.runOnUiThread { falhou(a, e.message ?: "") } }
         }
+    }
+
+    private fun pedirPermissao(a: Activity) {
+        a.runOnUiThread {
+            if (a.isFinishing) return@runOnUiThread
+            AlertDialog.Builder(a).setTitle("Permitir a atualização")
+                .setMessage("Para o Idleterino se atualizar sozinho, o Android precisa da permissão \"Instalar apps desconhecidos\" para ele.\n\nNa tela que vai abrir, ligue \"Permitir desta fonte\" e volte para o app: a atualização continua sozinha.")
+                .setPositiveButton("Abrir os Ajustes") { _, _ ->
+                    esperandoPermissao = true
+                    try { a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${a.packageName}"))) }
+                    catch (_: Exception) { esperandoPermissao = false; falhou(a, "") }
+                }
+                .setNeutralButton("Baixar pelo navegador") { _, _ -> baixarPeloNavegador(a) }
+                .setNegativeButton("Depois", null).show()
+        }
+    }
+    /** Chamado ao voltar para o app: se foi liberar a permissão e liberou, instala. */
+    fun aoVoltar(a: Activity) {
+        if (!esperandoPermissao) return
+        if (Build.VERSION.SDK_INT >= 26 && !a.packageManager.canRequestPackageInstalls()) return
+        esperandoPermissao = false
+        instalar(a)
+    }
+    /** O Android recusou: explica e oferece o plano B (baixar pelo navegador e instalar por cima, sem perder nada). */
+    private fun falhou(a: Activity, msg: String) {
+        if (a.isFinishing) return
+        AlertDialog.Builder(a).setTitle("O Android não deixou atualizar")
+            .setMessage("${if (msg.isNotBlank()) "($msg)\n\n" else ""}Dá para atualizar pelo navegador: baixe o arquivo, toque nele e em \"Instalar\". Instala por cima e não perde nada (contas, Twitch, Kick e ajustes continuam).\n\nEm Xiaomi/Redmi/Poco, desligar a \"Otimização MIUI\" nas Opções do desenvolvedor também resolve.")
+            .setPositiveButton("Baixar pelo navegador") { _, _ -> baixarPeloNavegador(a) }
+            .setNegativeButton("Fechar", null).show()
     }
 
     /** Resposta do instalador do Android (só a da NOSSA sessão; e só abre a tela de confirmação dele). */
@@ -158,8 +196,11 @@ object Atualizacao {
             PackageInstaller.STATUS_SUCCESS -> {}
             else -> {
                 sessao = -1
+                val st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, -999)
                 val msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
-                Toast.makeText(a, "A atualização não foi instalada. $msg".trim(), Toast.LENGTH_LONG).show()
+                // Cancelou na confirmação do Android: só avisa. Qualquer outra recusa: explica e oferece o navegador.
+                if (st == PackageInstaller.STATUS_FAILURE_ABORTED) Toast.makeText(a, "Atualização cancelada.", Toast.LENGTH_SHORT).show()
+                else falhou(a, msg)
             }
         }
     }

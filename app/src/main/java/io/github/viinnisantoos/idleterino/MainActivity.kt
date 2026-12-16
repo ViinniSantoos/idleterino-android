@@ -601,6 +601,7 @@ class MainActivity : Activity() {
         super.onResume()
         contas.forEach { it.web.onResume() }
         acordarTela()
+        Atualizacao.aoVoltar(this)
         // Uma vez só: sem liberar a economia de bateria, vários celulares (Xiaomi, Samsung, Motorola) matam o jogo no bolso.
         val pref = getSharedPreferences("app", Context.MODE_PRIVATE)
         if (telaDesligada && !pref.getBoolean("pediuBateria", false)) { pref.edit().putBoolean("pediuBateria", true).apply(); pedirSemEconomiaDeBateria() }
