@@ -357,7 +357,10 @@ const licenca = (() => {
     avisar(await situacao(n));
   }
   function iniciar() {
-    setTimeout(() => ciclo().catch(() => {}), 20 * 1000);
+    // O jogo no celular pode levar mais de 20 s para abrir: até achar o nick (e buscar a licença), tenta a cada 20 s.
+    let n = 0;
+    const cedo = () => ciclo().catch(() => {}).then(() => { if (!ultimaBusca && ++n < 15) setTimeout(cedo, 20 * 1000); });
+    setTimeout(cedo, 20 * 1000);
     setInterval(() => ciclo().catch(() => {}), 10 * 60 * 1000);
   }
   return { conferir, situacao, permite, chaveDoCodigo, iniciar, aoMudar: (f) => ouvintesLic.push(f), atualizar };
