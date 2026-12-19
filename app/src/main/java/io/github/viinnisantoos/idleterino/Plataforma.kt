@@ -609,7 +609,8 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
             }
             for ((i, k) in ativos.withIndex()) {
                 val fim = fins[k] ?: 0L
-                if (fim - agora > 5 * 60_000L) continue
+                // 19/12/2026: renova com 15 min de folga (o jogo soma as horas; dá tempo até de uma 2ª tentativa, 10 min depois).
+                if (fim - agora > 15 * 60_000L) continue
                 if (agora - (autoTentou[k] ?: 0L) < 10 * 60_000L) continue
                 val acima = ativos.take(i)
                 val slug = pag(k, null, 0L).sortedByDescending { saldo[it] ?: 0L }.firstOrNull { s ->
