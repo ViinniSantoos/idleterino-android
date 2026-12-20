@@ -99,6 +99,8 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
     private val pendentes = HashMap<Int, (Int, String) -> Unit>()
     private var seq = 0
     private var lendo = false
+    private var lendoDesde = 0L
+    private var ultimaLeitura = 0L // fim da última leitura completa (ms)
     private var bauAvisadoEm = 0L
 
     val tela = FrameLayout(a)
@@ -240,11 +242,14 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
     }
 
     private fun ler() {
+        // 19/12/2026: uma leitura que nunca terminou (página leitora presa) não pode travar a compra automática para sempre.
+        if (lendo && System.currentTimeMillis() - lendoDesde > 3 * 60_000L) lendo = false
         if (lendo || !apiPronto) return
         lendo = true
+        lendoDesde = System.currentTimeMillis()
         logado = cookieDeLogin() != null
         val fim = {
-            lendo = false; organizar()
+            lendo = false; ultimaLeitura = System.currentTimeMillis(); organizar()
             if (twitch && logado && autoBau) canais().filter { est(it).bau }.forEach { enfileirarBau(it) } else avisarBau()
             if (logado) autoTick()
             desenhar()
@@ -470,24 +475,56 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         return n
     }
 
+    // 19/12/2026 (dono: "no Android ele não resgata"): os mesmos passos do PC 0.3.94, que resgata certo.
+    // Twitch: o "300" do próprio cartão da lista só abre o detalhe. O celular clicava nele, dizia "ok" e nada era resgatado.
+    // Agora prefere os botões que apareceram DEPOIS de abrir a recompensa, exige o preço do pacote, tenta até 4 botões e só
+    // dá certo quando a própria Twitch aceita o pedido (RedeemCustomReward sem erro). Kick: o passo a passo da loja do PC.
+    // A página devolve {ok, fase, aceito, ...} em JSON para o aviso dizer onde parou.
     private fun clicarJs(p: String, titulo: String?, preco: Long): String {
         val (t, h) = p.split(":")
-        val re = when (t) { "xp" -> "\\\\bXP\\\\b"; "capture" -> "capture"; else -> "lure|shiny" }
-        return "(function(){var T=${JSONObject.quote((titulo ?: "").trim().lowercase())},K=new RegExp('$re','i'),H=$h,C=$preco;" +
-            "var vis=function(e){return !!(e&&e.getClientRects().length)};var cl=function(e){return e.closest('button,[role=\"button\"]')||e};" +
-            "var hr=function(x){var m=/\\((\\d+)\\s*h\\)/i.exec(x);return m?+m[1]:1};var f=0,n=0,tot=0;" +
-            "var t=setInterval(function(){n++;tot++;" +
-            "if(f===0){var box=document.querySelector('[data-test-selector=\"community-points-summary\"]');" +
-            "var bs=[].slice.call(box?box.querySelectorAll('button'):document.querySelectorAll('button')).filter(function(b){return vis(b)&&!b.querySelector('.claimable-bonus__icon')});" +
-            "var b=bs.find(function(x){return /pontos|points|recompensa|reward|saldo|balance/i.test((x.getAttribute('aria-label')||'')+' '+(x.title||'')+' '+(x.getAttribute('data-testid')||''))})||(box?bs[0]:null);" +
-            "if(b){b.click();f=1;n=0}}" +
-            "else if(f===1){var fs=[].slice.call(document.querySelectorAll('p,span,div,button')).filter(function(e){return vis(e)&&e.textContent.length<80&&![].some.call(e.children,function(c){return c.textContent===e.textContent})});" +
-            "var a=T?fs.find(function(e){return e.textContent.trim().toLowerCase()===T}):" +
-            "fs.find(function(e){return K.test(e.textContent)&&/15\\s*%|pokeidle|b[oô]nus/i.test(e.textContent)&&hr(e.textContent)===H});" +
-            "if(a){cl(a).click();f=2;n=0}else if(n>=12){f=0;n=0}}" +
-            "else if(f===2){var ok=[].slice.call(document.querySelectorAll('button')).find(function(b){var d=(b.textContent||'').replace(/[^0-9]/g,'');return vis(b)&&!b.disabled&&!/cancel/i.test(b.textContent||'')&&(!C||d===String(C))&&(/resgatar|redeem|confirmar|confirm/i.test(b.textContent||'')||d===String(C))});" +
-            "if(ok){ok.click();clearInterval(t);IdleterinoBoost.postMessage('ok');return}}" +
-            "if(tot>90){clearInterval(t);IdleterinoBoost.postMessage('nao')}},500)})();"
+        val fimJs = "var fim=function(o){clearInterval(t);try{IdleterinoBoost.postMessage(JSON.stringify(o))}catch(e){}};"
+        val base = "var vis=function(e){return !!(e&&e.getClientRects().length)};var cl=function(e){return e.closest('button,[role=\"button\"]')||e};" +
+            "var so=function(s){return String(s||'').toLowerCase().replace(/\\s+/g,' ').trim()};"
+        if (twitch) return """(function(){var T=${JSONObject.quote((titulo ?: "").trim().lowercase())},C=$preco;$base$fimJs
+var precos=[String(C),C.toLocaleString('pt-BR'),C.toLocaleString('en-US'),(C/1000).toLocaleString('pt-BR')+' mil',(C/1000).toLocaleString('en-US')+'k',(C/1000).toLocaleString('pt-BR')+'k'].map(so);
+var dig=function(b){return so(b.textContent).replace(/[^0-9]/g,'')};
+var temPreco=function(b){return C&&(precos.indexOf(so(b.textContent))>=0||(dig(b)===String(C)&&so(b.textContent).length<=12))};
+var nomeResgatar=function(b){return /resgatar|redeem|trocar|confirm/i.test((b.textContent||'')+' '+(b.getAttribute('aria-label')||''))};
+var comPreco=function(b){return C&&(temPreco(b)||(nomeResgatar(b)&&dig(b)===String(C)))};
+window.__idleResgate=null;
+if(!window.__idleFetch){window.__idleFetch=window.fetch;window.fetch=function(){var a=arguments;return window.__idleFetch.apply(this,a).then(function(r){try{var corpo=a[1]&&typeof a[1].body==='string'?a[1].body:'';
+if(corpo.indexOf('RedeemCustomReward')>=0)r.clone().text().then(function(x){try{var l=[].concat(JSON.parse(x)),c=null;for(var i=0;i<l.length;i++){var d=l[i]&&l[i].data;var k=d&&Object.keys(d).find(function(z){return /redeem/i.test(z)});if(k){c=d[k];break}}
+window.__idleResgate=c?(!c.error?'ok':'erro:'+JSON.stringify(c.error)):(l.every(function(y){return y&&!y.errors})?'ok':'erro:'+JSON.stringify((l.find(function(y){return y&&y.errors})||{}).errors||null).slice(0,200))}catch(e){window.__idleResgate='erro:leitura'}})}catch(e){}return r})}}
+var fase=0,n=0,total=0,cartao=null,antes=[],tentados=[],clicouEm=0,rotulo='';
+var t=setInterval(function(){n++;total++;
+if(window.__idleResgate==='ok')return fim({ok:true,aceito:true,fase:4,botao:rotulo});
+if(window.__idleResgate&&window.__idleResgate.indexOf('erro')===0)return fim({ok:false,fase:4,botao:rotulo,twitch:window.__idleResgate});
+if(fase===0){var box=document.querySelector('[data-test-selector="community-points-summary"]');
+var bts=box?[].slice.call(box.querySelectorAll('button')).filter(function(b){return !b.querySelector('.claimable-bonus__icon')}):[];
+var b=bts.find(function(x){return /pontos|points|recompensa|reward|saldo|balance/i.test(x.getAttribute('aria-label')||'')})||bts[0];
+if(b){b.click();fase=1;n=0}}
+else if(fase===1){var folhas=[].slice.call(document.querySelectorAll('p,span,div')).filter(function(e){return !e.children.length&&vis(e)});
+var alvo=folhas.find(function(e){return so(e.textContent)===T});
+if(alvo){antes=[].slice.call(document.querySelectorAll('button')).filter(vis);cartao=cl(alvo);cartao.click();fase=2;n=0}else if(n>=12){fase=0;n=0}}
+else if(fase===2){if(n<3)return;
+var bs=[].slice.call(document.querySelectorAll('button')).filter(function(b){return vis(b)&&!b.disabled&&tentados.indexOf(b)<0&&b!==cartao&&!(cartao&&cartao.contains(b))&&!/cancel|voltar|back|fechar|close/i.test((b.textContent||'')+' '+(b.getAttribute('aria-label')||''))});
+var novos=bs.filter(function(b){return antes.indexOf(b)<0});
+var ok=novos.find(comPreco)||bs.find(comPreco);
+if(ok){tentados.push(ok);rotulo=(ok.textContent||ok.getAttribute('aria-label')||'').trim().slice(0,40);ok.click();clicouEm=total;fase=3;n=0}else if(n>=20){fase=1;n=0}}
+else if(fase===3){if(total-clicouEm>=10){if(tentados.length>=4)return fim({ok:false,fase:3,botao:rotulo});fase=2;n=3}}
+if(total>120)fim({ok:false,fase:fase})},500)})();"""
+        val re = when (t) { "xp" -> "\\bXP\\b"; "capture" -> "capture"; else -> "lure|shiny" }
+        return """(function(){var K=new RegExp(${JSONObject.quote(re)},'i'),H=$h;$base$fimJs
+var hr=function(x){var m=/\((\d+)\s*h\)/i.exec(x);return m?+m[1]:1};var fase=0,n=0,total=0,titulo='';
+var t=setInterval(function(){n++;total++;
+if(fase===0){var b=[].slice.call(document.querySelectorAll('button')).filter(vis).find(function(x){return /pontos|points|recompensa|reward/i.test((x.getAttribute('aria-label')||'')+' '+(x.title||'')+' '+(x.getAttribute('data-testid')||''))});
+if(b){b.click();fase=1;n=0}}
+else if(fase===1){var fs=[].slice.call(document.querySelectorAll('p,span,div,button')).filter(function(e){return vis(e)&&e.textContent.length<80&&![].some.call(e.children,function(c){return c.textContent===e.textContent})});
+var a=fs.find(function(e){return K.test(e.textContent)&&/15\s*%|pokeidle|b[oô]nus/i.test(e.textContent)&&hr(e.textContent)===H});
+if(a){titulo=a.textContent.trim().slice(0,80);cl(a).click();fase=2;n=0}else if(n>=12){fase=0;n=0}}
+else if(fase===2){var ok=[].slice.call(document.querySelectorAll('button')).find(function(b){return vis(b)&&!b.disabled&&/resgatar|redeem|confirmar|confirm/i.test(b.textContent||'')&&!/cancel/i.test(b.textContent||'')});
+if(ok){ok.click();return fim({ok:true,fase:3,titulo:titulo})}}
+if(total>90)fim({ok:false,fase:fase,titulo:titulo})},500)})();"""
     }
 
     private fun rodarBoost(p: String) {
@@ -507,37 +544,59 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         var rodou = false
         var acabou = false
         val nomeCanal = est(slug).nome.ifBlank { slug }
-        fun terminar(clicou: Boolean) {
+        fun terminar(r: JSONObject?) {
             if (acabou) return
             acabou = true
+            val clicou = r?.optBoolean("ok") == true
+            val aceito = r?.optBoolean("aceito") == true // a Twitch respondeu ao pedido sem erro
             laco.postDelayed({
                 destruir(w)
                 boostOcupado = null
+                val pediu = System.currentTimeMillis()
                 ler()
-                // Confere pelo saldo depois da leitura nova.
-                laco.postDelayed({
+                // Confere pelo saldo com uma leitura FEITA DEPOIS do resgate (se outra leitura estava no meio, espera a próxima).
+                fun conferir(vez: Int) {
+                    if (ultimaLeitura < pediu && vez < 4) { ler(); laco.postDelayed({ conferir(vez + 1) }, 10_000); return }
                     val depois = est(slug).pontos ?: antes
-                    val pego = clicou && antes - depois >= c * 9 / 10
+                    val pego = aceito || (clicou && antes - depois >= c * 9 / 10)
+                    val k = p.split(":")[0]
                     // Compra do Bônus automático: espera o jogo mostrar as horas novas (conferirCredito).
                     val au = autoDaVez; autoDaVez = null
-                    if (pego && au != null && au.first == p) aguardando[p.split(":")[0]] = Aguardo(System.currentTimeMillis(), nomeCanal, p.split(":")[1].toInt(), au.second)
-                    ultimoBoost = (if (pego) "✓ " else "⚠ ") + nomeCanal
-                    android.widget.Toast.makeText(a, if (pego) "🛒 $nomeCanal: ${nomePacote(p)} resgatado (−${nf(c)} pts)" else "⚠ $nomeCanal: não deu para resgatar ${nomePacote(p)}. Toque no canal para pegar à mão.", android.widget.Toast.LENGTH_SHORT).show()
+                    if (pego && au != null && au.first == p) aguardando[k] = Aguardo(System.currentTimeMillis(), nomeCanal, p.split(":")[1].toInt(), au.second)
+                    if (!pego) {
+                        // Igual ao PC: o canal que falhou fica de lado 30 min e a compra automática tenta de novo em 2 min, em outro canal.
+                        canalFalhou[slug] = System.currentTimeMillis()
+                        if (au != null && au.first == p) autoTentou[k] = System.currentTimeMillis() - 8 * 60_000L
+                    } else canalFalhou.remove(slug)
+                    val onde = when {
+                        pego -> ""
+                        r == null -> " (a página não abriu a tempo)"
+                        r.has("twitch") -> " (a Twitch recusou)"
+                        clicou -> " (o saldo não baixou)"
+                        else -> when (r.optInt("fase")) { 0 -> " (não achou o botão dos pontos)"; 1 -> " (não achou a recompensa)"; else -> " (não achou o botão de confirmar)" }
+                    }
+                    ultimoBoost = (if (pego) "✓ " else "⚠ ") + nomeCanal + onde
+                    android.widget.Toast.makeText(a, if (pego) "🛒 $nomeCanal: ${nomePacote(p)} resgatado (−${nf(c)} pts)" else "⚠ $nomeCanal: não deu para resgatar ${nomePacote(p)}$onde.", android.widget.Toast.LENGTH_SHORT).show()
                     desenhar()
-                }, 15_000)
+                    // Bônus automático: já olha de novo (renova o próximo, ou tenta outro canal daqui a 2 min).
+                    if (filaBoost.isEmpty() && boostOcupado == null) autoTick()
+                }
+                laco.postDelayed({ conferir(0) }, 12_000)
                 rodarBoost(p)
             }, if (clicou) 4000 else 0)
         }
-        WebViewCompat.addWebMessageListener(w, "IdleterinoBoost", setOf(base)) { _, msg, _, principal, _ -> if (principal) terminar(msg.data == "ok") }
+        WebViewCompat.addWebMessageListener(w, "IdleterinoBoost", setOf(base)) { _, msg, _, principal, _ ->
+            if (principal) terminar(try { JSONObject(msg.data ?: "") } catch (_: Exception) { JSONObject().put("ok", msg.data == "ok") })
+        }
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { val h = r.url.host ?: return true; return !(h == dominio || h.endsWith(".$dominio")) }
             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = interceptar(r)
             override fun onPageFinished(v: WebView, url: String) { if (!rodou && url.startsWith(base)) { rodou = true; v.evaluateJavascript(clicarJs(p, titulo, if (twitch) c else 0L), null) } }
-            override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) terminar(false) }
-            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean { terminar(false); return true }
+            override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) terminar(null) }
+            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean { terminar(null); return true }
         }
         fundo.addView(w, FrameLayout.LayoutParams(dp(420), dp(720)))
-        laco.postDelayed({ terminar(false) }, 90_000L)
+        laco.postDelayed({ terminar(null) }, 120_000L)
         w.loadUrl(loja(slug))
     }
 
@@ -585,6 +644,7 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
         }
     }
     private val autoTentou = HashMap<String, Long>()
+    private val canalFalhou = HashMap<String, Long>() // canal -> quando o resgate falhou (fica de lado 30 min)
     /** O jogo identifica o bônus pelo PREÇO: Shiny 3 h = XP 10 h = 3.000 virou XP (04/12/2026). Compra só pacote com preço
      *  único naquele canal: o mais perto do escolhido (no empate de distância, o menor). */
     private fun pacoteSeguro(slug: String, t: String, h: Int): String? {
@@ -604,7 +664,8 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
             val agora = System.currentTimeMillis()
             val ativos = ordemAuto().filter { ligadoAuto(it) && it !in naoCreditado && it !in aguardando }
             val saldo = canais().associateWith { est(it).pontos ?: 0L }
-            fun pag(k: String, sem: String?, custoSem: Long) = canais().filter { s ->
+            val livres = canais().filter { agora - (canalFalhou[it] ?: 0L) >= 30 * 60_000L }
+            fun pag(k: String, sem: String?, custoSem: Long) = livres.filter { s ->
                 val pp = pacoteSeguro(s, k, horasAuto(k)); val c = pp?.let { custo(s, it) }; c != null && (saldo[s] ?: 0L) - (if (s == sem) custoSem else 0L) >= c
             }
             for ((i, k) in ativos.withIndex()) {
