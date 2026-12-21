@@ -273,7 +273,7 @@ class Plataforma(private val a: MainActivity, val ns: String, private val fundo:
             buscar(js) { st, txt ->
                 val data = try { JSONObject(txt).optJSONObject("data") } catch (_: Exception) { null }
                 if (st == 200 && data != null) {
-                    if (i == 0) usuario = data.optJSONObject("currentUser")?.let { u -> u.optString("displayName").ifBlank { u.optString("login") }.ifBlank { null } }
+                    if (i == 0) { val u = data.optJSONObject("currentUser"); usuario = u?.let { it.optString("displayName").ifBlank { it.optString("login") }.ifBlank { null } }; loginTwitch = u?.optString("login")?.ifBlank { null } }
                     parte.forEachIndexed { j, slug -> aplicarTwitch(slug, data.optJSONObject("c$j")) }
                 } else parte.forEach { est(it).erro = if (st == 0) "sem resposta" else "Twitch respondeu $st" }
                 if (--faltam == 0) fim()
@@ -562,7 +562,7 @@ if(total>90)fim({ok:false,fase:fase,titulo:titulo})},500)})();"""
                     val k = p.split(":")[0]
                     // Compra do Bônus automático: espera o jogo mostrar as horas novas (conferirCredito).
                     val au = autoDaVez; autoDaVez = null
-                    if (pego && au != null && au.first == p) aguardando[k] = Aguardo(System.currentTimeMillis(), nomeCanal, p.split(":")[1].toInt(), au.second)
+                    if (pego && au != null && au.first == p) aguardando[k] = Aguardo(System.currentTimeMillis(), nomeCanal, p.split(":")[1].toInt(), au.second, slug)
                     if (!pego) {
                         // Igual ao PC: o canal que falhou fica de lado 30 min e a compra automática tenta de novo em 2 min, em outro canal.
                         canalFalhou[slug] = System.currentTimeMillis()
@@ -614,7 +614,7 @@ if(total>90)fim({ok:false,fase:fase,titulo:titulo})},500)})();"""
     }
     fun subirAuto(t: String) { val l = ordemAuto().toMutableList(); val i = l.indexOf(t); if (i > 0) { l.removeAt(i); l.add(i - 1, t); prefs.edit().putString("autoOrdem", l.joinToString(",")).apply() } }
     fun ligadoAuto(t: String) = prefs.getBoolean("autoLig_$t", t == "xp")
-    fun ligarAuto(t: String, v: Boolean) { naoCreditado.remove(t); prefs.edit().putBoolean("autoLig_$t", v).apply() }
+    fun ligarAuto(t: String, v: Boolean) { naoCreditado.remove(t); pausaNivel.remove(t); prefs.edit().putBoolean("autoLig_$t", v).apply() }
     fun horasAuto(t: String) = prefs.getInt("autoH_$t", 1).let { if (it in listOf(1, 3, 5, 10)) it else 1 }
     fun mudarHorasAuto(t: String, h: Int) { prefs.edit().putInt("autoH_$t", h).apply() }
     /** Copia a configuração de outra conta (botão "Usar em todas as contas"). */
@@ -624,23 +624,35 @@ if(total>90)fim({ok:false,fase:fase,titulo:titulo})},500)})();"""
         e.apply()
     }
     var finsBonus: Map<String, Long> = emptyMap() // tipo -> fim (ms), lido do jogo
+    private var jogoVisto = true // a conta do PokeIdle vinculada a esta conta mandou o bônus na última olhada
+    private var loginTwitch: String? = null // login da Twitch (o jogo mostra a conta vinculada pelo login)
+    // 21/12/2026: a pausa de uma compra que o jogo não mostrou acaba sozinha (15, 30, 60 e 120 min seguidos) e a nova tentativa
+    // vai para outro canal. Antes ficava pausada até desligar e ligar o bônus. Se o jogo mostrar o bônus subindo, sai antes.
+    private val PAUSAS = listOf(15, 30, 60, 120).map { it * 60_000L }
+    private val pausaNivel = HashMap<String, Int>()
+    private fun pausado(k: String, agora: Long = System.currentTimeMillis()) = (naoCreditado[k]?.ate ?: 0L) > agora
     // ✅ CONFERE NO JOGO (15/12/2026, igual ao PC 0.3.92): o jogo leva 1–2 min para mostrar o bônus resgatado. Depois de cada
     // compra automática o cartão diz "esperando o jogo"; se em 10 min o jogo não mostrar as horas novas, avisa e pausa a compra
     // automática daquele bônus (os pontos não somem em outros canais). Desligar e ligar o bônus tira a pausa.
-    class Aguardo(val t: Long, val canal: String, val horas: Int, val fimAntes: Long)
+    class Aguardo(val t: Long, val canal: String, val horas: Int, val fimAntes: Long, val slug: String = "") { var ate = 0L; var fimJogo = 0L }
     private val aguardando = HashMap<String, Aguardo>()
     private val naoCreditado = HashMap<String, Aguardo>()
     private var autoDaVez: Pair<String, Long>? = null // pacote da compra automática em andamento + fim do bônus antes dela
     private fun conferirCredito(fins: Map<String, Long>) {
         val agora = System.currentTimeMillis()
+        for ((k, nc) in naoCreditado.toMap()) if ((fins[k] ?: 0L) > nc.fimJogo + 5 * 60_000L) { naoCreditado.remove(k); pausaNivel.remove(k) }
         for ((k, g) in aguardando.toMap()) {
             val creditou = (fins[k] ?: 0L) >= maxOf(g.fimAntes, g.t) + g.horas * 3_600_000L - 5 * 60_000L
             if (!creditou && agora - g.t < 10 * 60_000L) continue
             aguardando.remove(k)
-            if (creditou) { naoCreditado.remove(k); continue }
-            if ((fins.values.maxOrNull() ?: 0L) == 0L) continue // sem leitura do jogo: sem como saber
+            if (creditou) { naoCreditado.remove(k); pausaNivel.remove(k); continue }
+            val nivel = minOf(pausaNivel[k] ?: 0, PAUSAS.size - 1)
+            pausaNivel[k] = nivel + 1
+            g.ate = agora + PAUSAS[nivel]; g.fimJogo = fins[k] ?: 0L
             naoCreditado[k] = g
-            android.widget.Toast.makeText(a, "⚠ O jogo não mostrou o ${NOME_TIPO[k]} resgatado em ${g.canal}. A compra automática dele ficou pausada.", android.widget.Toast.LENGTH_LONG).show()
+            if (g.slug.isNotEmpty()) canalFalhou[g.slug] = agora // a próxima tentativa vai para outro canal
+            val hh = SimpleDateFormat("HH:mm", Locale.US).format(Date(g.ate))
+            android.widget.Toast.makeText(a, "⚠ O jogo não mostrou o ${NOME_TIPO[k]} resgatado em ${g.canal}. A compra automática dele pausa até $hh e depois tenta em outro canal.", android.widget.Toast.LENGTH_LONG).show()
         }
     }
     private val autoTentou = HashMap<String, Long>()
@@ -657,12 +669,17 @@ if(total>90)fim({ok:false,fase:fase,titulo:titulo})},500)})();"""
     }
     private fun autoTick() {
         if (!autoOn || !logado || boostOcupado != null || filaBoost.isNotEmpty()) return
-        a.fimBonus(ns) { fins ->
+        a.fimBonus(ns, if (twitch) loginTwitch else usuario) { lido ->
+            jogoVisto = lido != null
+            // Sem leitura da conta do PokeIdle vinculada (jogo carregando, ou a conta vinculada não está aberta no celular): não
+            // compra às cegas (antes, leitura vazia = "acabou" = comprava).
+            if (lido == null) { finsBonus = emptyMap(); desenhar(); return@fimBonus }
+            val fins: Map<String, Long> = lido
             finsBonus = fins
             conferirCredito(fins)
             if (!autoOn || boostOcupado != null || filaBoost.isNotEmpty()) return@fimBonus
             val agora = System.currentTimeMillis()
-            val ativos = ordemAuto().filter { ligadoAuto(it) && it !in naoCreditado && it !in aguardando }
+            val ativos = ordemAuto().filter { ligadoAuto(it) && !pausado(it, agora) && it !in aguardando }
             val saldo = canais().associateWith { est(it).pontos ?: 0L }
             val livres = canais().filter { agora - (canalFalhou[it] ?: 0L) >= 30 * 60_000L }
             fun pag(k: String, sem: String?, custoSem: Long) = livres.filter { s ->
@@ -936,8 +953,9 @@ if(total>90)fim({ok:false,fase:fase,titulo:titulo})},500)})();"""
         if (logado) lista.addView(cartao().apply {
             addView(texto("⚡ BÔNUS AUTOMÁTICO", 11f, true, "#A9A2D4"))
             val ligados = ordemAuto().filter { ligadoAuto(it) }
-            addView(texto(if (!autoOn) "Desligado. Ligue e o app renova seus bônus sozinho, 5 min antes de acabar." else if (ligados.isEmpty()) "Ligado, mas nenhum bônus marcado para comprar." else "Ligado · renova " + ligados.joinToString(" → ") { NOME_TIPO[it] ?: it } + " 5 min antes de acabar, nessa ordem.", 12f, false, "#B7B0DD"))
-            addView(chave("Trocar pontos sozinho", autoOn) { on -> autoOn = on; naoCreditado.clear(); if (on) autoTick(); desenhar() })
+            addView(texto(if (!autoOn) "Desligado. Ligue e o app renova seus bônus sozinho, 15 min antes de acabar." else if (ligados.isEmpty()) "Ligado, mas nenhum bônus marcado para comprar." else "Ligado · renova " + ligados.joinToString(" → ") { NOME_TIPO[it] ?: it } + " 15 min antes de acabar, nessa ordem.", 12f, false, "#B7B0DD"))
+            addView(chave("Trocar pontos sozinho", autoOn) { on -> autoOn = on; naoCreditado.clear(); pausaNivel.clear(); if (on) autoTick(); desenhar() })
+            if (autoOn && !jogoVisto) addView(texto("Sem leitura do jogo para esta conta: abra no celular a conta do PokeIdle vinculada a ${usuario ?: "este login"} (Bônus ${if (twitch) "Twitch" else "na Kick"}). Enquanto isso não compra às cegas.", 12f, false, "#FFC46B"))
             val agora = System.currentTimeMillis()
             ordemAuto().forEachIndexed { i, t ->
                 val fim = finsBonus[t] ?: 0L
@@ -945,7 +963,7 @@ if(total>90)fim({ok:false,fase:fase,titulo:titulo})},500)})();"""
                 val hora = { x: Long -> SimpleDateFormat("HH:mm", Locale.US).format(Date(x)) }
                 val ag = aguardando[t]; val nc = naoCreditado[t]
                 val est = if (ag != null) "Comprado às ${hora(ag.t)} · esperando o jogo mostrar (1–2 min)"
-                    else if (nc != null) "Pausado: o jogo não mostrou o resgatado às ${hora(nc.t)} em ${nc.canal}. Desligue e ligue para voltar"
+                    else if (nc != null && nc.ate > agora) "Pausado até ${hora(nc.ate)}: o jogo não mostrou o resgatado às ${hora(nc.t)} em ${nc.canal}. Depois tenta em outro canal"
                     else if (fim > agora) { val m = (fim - agora) / 60_000L; "Ativo · ${m / 60}h${(m % 60).toString().padStart(2, '0')}" } else if (ligadoAuto(t)) "Inativo · compra na próxima leitura" else "Desligado"
                 linha.addView(texto("${i + 1}º  ${NOME_TIPO[t]}  ·  $est", 14f, true, if (fim > agora) "#7DF0B0" else "#E8E4FF"))
                 val bts = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }

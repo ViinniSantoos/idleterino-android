@@ -215,18 +215,40 @@ class MainActivity : Activity() {
     fun boostEmTodas(ns: String, f: (Plataforma) -> Unit) = plataformas.filter { it.ns == ns }.forEach(f)
     fun prontosEmTodas(ns: String, alvo: String) = plataformas.filter { it.ns == ns }.sumOf { it.prontos(alvo) }
     /** Fim de cada bônus (xp, capture, lure) da plataforma, lido do jogo na conta principal aberta. */
-    fun fimBonus(ns: String, cb: (Map<String, Long>) -> Unit) {
-        val w = contas.firstOrNull()?.web ?: run { cb(emptyMap()); return }
-        val js = "(function(){try{var m=window.__idleterinoMercado;var c=m&&m.canais?m.canais():null;var b=(c&&c['" + ns + "']&&c['" + ns + "'].bonus)||{};return JSON.stringify({xp:+b.xp||0,capture:+b.captura||0,lure:+b.shiny||0})}catch(e){return '{}'}})()"
-        w.evaluateJavascript(js) { r ->
-            val m = HashMap<String, Long>()
-            try {
-                val txt = org.json.JSONTokener(r ?: "\"{}\"").nextValue() as? String ?: "{}"
-                val o = org.json.JSONObject(txt)
-                for (k in listOf("xp", "capture", "lure")) m[k] = o.optLong(k, 0L)
-            } catch (_: Exception) {}
-            cb(m)
+    /**
+     * Fim de cada bônus (tipo -> ms) na conta do PokeIdle vinculada a esta conta da Twitch/Kick, ou null sem leitura do jogo.
+     * 21/12/2026 (relatório do gaprieo): antes todas as contas da Twitch/Kick do app usavam o bônus da conta principal do jogo, e
+     * uma leitura vazia (página do jogo recarregando) virava "bônus acabou" e comprava. Agora lê todas as contas abertas, usa a
+     * que o jogo mostra vinculada a este login e, sem leitura, não compra às cegas.
+     */
+    fun fimBonus(ns: String, login: String?, cb: (Map<String, Long>?) -> Unit) {
+        val ws = contas.map { it.web }
+        if (ws.isEmpty()) { cb(null); return }
+        val js = "(function(){try{var m=window.__idleterinoMercado;var c=m&&m.canais?m.canais():null;var x=c&&c['" + ns + "'];" +
+            "if(!x||!x.bonus||!(Date.now()-(+x.at||0)<600000))return '';var b=x.bonus;" +
+            "return JSON.stringify({xp:+b.xp||0,capture:+b.captura||0,lure:+b.shiny||0,login:x.login||''})}catch(e){return ''}})()"
+        val lidas = arrayOfNulls<JSONObject>(ws.size)
+        var faltam = ws.size
+        var pronto = false
+        val norm = { s: String? -> (s ?: "").lowercase().replace(Regex("[^a-z0-9]"), "") }
+        fun decidir() {
+            if (pronto) return
+            pronto = true
+            val ok = lidas.filterNotNull()
+            if (ok.isEmpty()) { cb(null); return }
+            val eu = norm(login)
+            val minhas = if (ok.any { it.optString("login").isNotBlank() }) { if (eu.isEmpty()) emptyList() else ok.filter { norm(it.optString("login")) == eu } }
+                else listOfNotNull(lidas[0]) // jogo sem o login vinculado (versão antiga): a conta principal, como antes
+            if (minhas.isEmpty()) { cb(null); return }
+            cb(listOf("xp", "capture", "lure").associateWith { k -> minhas.maxOf { it.optLong(k, 0L) } })
         }
+        ws.forEachIndexed { i, w ->
+            w.evaluateJavascript(js) { r ->
+                lidas[i] = try { (org.json.JSONTokener(r ?: "\"\"").nextValue() as? String)?.takeIf { it.isNotBlank() }?.let { JSONObject(it) } } catch (_: Exception) { null }
+                if (--faltam == 0) decidir()
+            }
+        }
+        Handler(mainLooper).postDelayed({ decidir() }, 5_000) // uma conta travada não segura a resposta
     }
 
     /** Abas "Conta 1 · Conta 2 · + Conta" no topo da Twitch/Kick, com o status de cada uma. */
