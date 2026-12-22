@@ -225,8 +225,10 @@ class MainActivity : Activity() {
         val ws = contas.map { it.web }
         if (ws.isEmpty()) { cb(null); return }
         val js = "(function(){try{var m=window.__idleterinoMercado;var c=m&&m.canais?m.canais():null;var x=c&&c['" + ns + "'];" +
-            "if(!x||!x.bonus||!(Date.now()-(+x.at||0)<600000))return '';var b=x.bonus;" +
-            "return JSON.stringify({xp:+b.xp||0,capture:+b.captura||0,lure:+b.shiny||0,login:x.login||''})}catch(e){return ''}})()"
+            // 22/12/2026: vale a CONEXÃO do jogo viva, não a hora da última mudança (o jogo só manda a Twitch/Kick quando algo muda:
+            // com 10 min parado, a leitura "vencia" e o celular deixava de comprar). Os fins vêm na hora do servidor: soma o desvio.
+            "if(!x||!x.bonus||x.vivo===false)return '';var b=x.bonus,d=Math.abs(+x.desvio||0)<21600000?(+x.desvio||0):0;var f=function(v){return +v>0?+v+d:0};" +
+            "return JSON.stringify({xp:f(b.xp),capture:f(b.captura),lure:f(b.shiny),login:x.login||''})}catch(e){return ''}})()"
         val lidas = arrayOfNulls<JSONObject>(ws.size)
         var faltam = ws.size
         var pronto = false
