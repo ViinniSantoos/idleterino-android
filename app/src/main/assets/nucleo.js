@@ -15,6 +15,48 @@
         }
       }, 1000);
     } catch {}
+    // 🪶 REGRAS DE ESTILO PESADAS DO JOGO (25/12/2026, medido na conta principal do dono): três regras com :has() terminadas em
+    // etiqueta solta (span, img, b, svg) faziam o navegador reconferir ~2.000 elementos a cada desenho trocado. Aqui a condição
+    // vira uma classe com o mesmo peso, conferida 1 vez por segundo (e na hora ao digitar na busca): o visual é o mesmo.
+    try {
+      const TROCAS = [['body:has(> .tbu)', 'body.idt-tbu'], ['.eco-pk-busca-caixa:has(.eco-pk-busca:not(:placeholder-shown))', '.idt-busca.idt-busca.idt-busca'], ['.trr-esc-op.sel:not(:has(.trr-esc-pk))', '.trr-esc-op.sel:not(.idt-trr)']];
+      const por = (e, c, on) => { if (e && e.classList.contains(c) !== !!on) e.classList.toggle(c, !!on); };
+      const buscas = document.getElementsByClassName('eco-pk-busca'), torres = document.getElementsByClassName('trr-esc-op');
+      const conferir = () => {
+        if (!document.body) return;
+        por(document.body, 'idt-tbu', [...document.body.children].some((x) => x.classList.contains('tbu')));
+        for (const b of buscas) por(b.closest('.eco-pk-busca-caixa'), 'idt-busca', !!b.value);
+        for (const t of torres) por(t, 'idt-trr', !!t.getElementsByClassName('trr-esc-pk').length);
+      };
+      const feitas = new WeakSet();
+      const andar = (regras) => { for (const r of regras) { if (r.selectorText && r.selectorText.includes(':has(')) { let s = r.selectorText; for (const [a, b] of TROCAS) s = s.split(a).join(b); if (s !== r.selectorText) r.selectorText = s; } if (r.cssRules && r.cssRules.length) andar(r.cssRules); } };
+      const folhas = () => { for (const f of document.styleSheets) { if (feitas.has(f)) continue; try { const r = f.cssRules; if (!r) continue; feitas.add(f); conferir(); andar(r); } catch { feitas.add(f); } } };
+      document.addEventListener('input', (e) => { if (e.target && e.target.classList && e.target.classList.contains('eco-pk-busca')) conferir(); }, true);
+      window.addEventListener('load', folhas); setInterval(() => { if (document.hidden) return; folhas(); conferir(); }, 1000);
+    } catch {}
+    // 🪶 BONEQUINHOS NO MESMO RELÓGIO (25/12/2026, medido na conta principal do dono): cada pokémon animado da tela tinha o próprio
+    // relógio de 220 ms, começado em instantes diferentes, e a página inteira era refeita ~44 vezes por segundo. Agora os relógios
+    // de 220 ms batem juntos: a mesma velocidade de animação, com uma pintura por batida. Os outros intervalos não mudam.
+    try {
+      const criar = window.setInterval.bind(window), pararI = window.clearInterval.bind(window), pararT = window.clearTimeout.bind(window);
+      const juntos = new Map(); let prox = 1500000000, bate = 0;
+      const bater = () => { for (const [id, f] of [...juntos]) { if (!juntos.has(id)) continue; try { f(); } catch (e) { setTimeout(() => { throw e; }); } } };
+      const soltar = (id) => { if (!juntos.delete(id)) return false; if (!juntos.size && bate) { pararI(bate); bate = 0; } return true; };
+      window.setInterval = (f, ms, ...r) => { if (typeof f !== 'function' || Number(ms) !== 220) return criar(f, ms, ...r); const id = ++prox; juntos.set(id, r.length ? () => f(...r) : f); if (!bate) bate = criar(bater, 220); return id; };
+      window.clearInterval = (id) => { if (!soltar(id)) pararI(id); };
+      window.clearTimeout = (id) => { if (!soltar(id)) pararT(id); };
+    } catch {}
+    // 🪶 QUADROS DO JOGO (25/12/2026): o jogo pedia um quadro na taxa do monitor (240 por segundo num monitor de 240 Hz). Agora
+    // são até 60 no modo Cena e até 30 nos outros. Fora da tela nada muda: o navegador já não entrega quadro.
+    try {
+      const nativo = window.requestAnimationFrame.bind(window), fila = new Map(); let n = 0, armado = false, ultimo = 0;
+      const emCena = () => { try { return !document.documentElement.classList.contains('modo-ultra') && localStorage.getItem('cfg-economia') !== '1' && localStorage.getItem('cfg-otimizado') !== '1'; } catch { return true; } };
+      let passo = 1000 / 60; const medir = () => { passo = 1000 / (emCena() ? 60 : 30); }; setInterval(medir, 2000);
+      const roda = (t) => { armado = false; ultimo = performance.now(); const l = [...fila.values()]; fila.clear(); for (const f of l) { try { f(t); } catch (e) { setTimeout(() => { throw e; }); } } };
+      const armar = () => { if (armado) return; armado = true; const falta = passo - (performance.now() - ultimo); if (falta > 1) setTimeout(() => nativo(roda), falta); else nativo(roda); };
+      window.requestAnimationFrame = (f) => { const id = ++n; fila.set(id, f); armar(); return id; };
+      window.cancelAnimationFrame = (id) => { fila.delete(id); };
+    } catch {}
     const Native = window.WebSocket;
     const keep = {};
     const canais = {};
@@ -26,6 +68,7 @@
     let hunts = [];      // [{ nome, nivel }] uma por nível (meta de XP)
     let bonusXp = null;  // { tr, pk, partes: [{ id, tr, ate, alvo }] }
     let sock = null;
+    const quedas = []; // conexões do jogo que caíram desde a última leitura do app (vai para o registro do app)
     // ENCAIXE para ferramentas que só existem num PC (ex.: o Trader do dono, que não vai no app público): quem se
     // encaixa recebe as peças do núcleo e pode ouvir o socket e esconder do jogo as respostas das consultas dele.
     const extras = { filtros: [], ouvintes: [], api: {}, instalados: new Set() };
@@ -228,6 +271,25 @@
       poder: Number(k.poder || k.power) || 0, potencia: k.potencia ?? null,
     }));
 
+    // O jogo lê pelo `onmessage`: embrulhado para não desenhar as respostas das consultas do app.
+    // 23/12/2026: o embrulho fica no PROTÓTIPO (antes era em cada conexão). O Rotom Sniper 1.5.21 (22/12) passou a trocar o
+    // `onmessage` da conexão e a gravar direto no do protótipo: o filtro do app sumia e o jogo desenhava tudo que o app pedia
+    // (ex.: a janela "Salvar" da tabela de preços). No protótipo, os dois filtros valem juntos.
+    const doJogo = new WeakSet();
+    const lidoPeloJogo = new WeakMap(); // conexão -> a função que foi pedida (sem o embrulho)
+    const descMsg = Object.getOwnPropertyDescriptor(Native.prototype, 'onmessage');
+    if (descMsg && descMsg.set && descMsg.configurable) {
+      Object.defineProperty(Native.prototype, 'onmessage', {
+        configurable: true, enumerable: descMsg.enumerable,
+        get() { return lidoPeloJogo.has(this) ? lidoPeloJogo.get(this) : descMsg.get.call(this); },
+        set(fn) {
+          if (!doJogo.has(this) || typeof fn !== 'function') { lidoPeloJogo.delete(this); descMsg.set.call(this, fn); return; }
+          lidoPeloJogo.set(this, fn);
+          descMsg.set.call(this, function (ev) { if (ehNosso(ev.data, ev)) return undefined; return fn.call(this, ev); });
+        },
+      });
+    }
+
     function Patched(url, protocols) {
       const ws = protocols === undefined ? new Native(url) : new Native(url, protocols);
       try {
@@ -240,15 +302,9 @@
             if (aba) filaMk.push({ quem: enviandoDoApp ? 'app' : 'jogo', aba, em: Date.now() });
             return Native.prototype.send.call(this, data);
           };
-          // O jogo lê pelo `onmessage`: embrulhado para não desenhar as respostas das consultas do app.
-          const desc = Object.getOwnPropertyDescriptor(Native.prototype, 'onmessage');
-          if (desc && desc.set) {
-            Object.defineProperty(ws, 'onmessage', {
-              configurable: true,
-              get() { return desc.get.call(ws); },
-              set(fn) { desc.set.call(ws, typeof fn === 'function' ? function (ev) { if (ehNosso(ev.data, ev)) return undefined; return fn.call(this, ev); } : fn); },
-            });
-          }
+          doJogo.add(ws);
+          const abertaEm = Date.now();
+          ws.addEventListener('close', (e) => { quedas.push({ em: Date.now(), codigo: e.code, durou: Math.round((Date.now() - abertaEm) / 1000) }); if (quedas.length > 20) quedas.shift(); });
           ws.addEventListener('message', (e) => {
             const d = e.data;
             if (ws === sock) ultimaMsg = Date.now();
@@ -2781,6 +2837,7 @@
           return true;
         },
         ler() { return JSON.parse(JSON.stringify(keep)); },
+        quedas: () => quedas.splice(0),
         voto(agora) { if (agora ? Date.now() - voto.em > 15000 : Date.now() - voto.em > 10 * 60000) lerVoto(); return voto.d ? { ...voto.d } : null; },
         // Radar de atualizações do jogo (versão, texto do "!" e os números que o app usa).
         radar() { return radar().catch(() => null); },
